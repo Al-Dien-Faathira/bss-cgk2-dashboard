@@ -118,7 +118,7 @@ kbd { font: inherit; font-size: .75rem; border: 1px solid var(--line-2); border-
 .menu { grid-area: 1 / 1 / 3; position: sticky; top: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; font-size: 1rem; padding: .9rem .6rem; border-right: 1px solid var(--line); background: var(--card); }
 .version { margin: auto 0 0; padding-top: 1rem; text-align: center; color: var(--soft); font-size: .75rem; }
 /* Only the list scrolls. Its scroll line has a fixed place in the side padding, so the menu never changes size. */
-.menu > .menu-list { flex: 1; min-height: 0; overflow: hidden scroll; overscroll-behavior: contain; margin: -.25rem -.6rem 0; padding: .25rem calc(.6rem - 5px) .25rem .6rem; }
+.menu > .menu-list { flex: 1; min-height: 0; overflow: hidden scroll; margin: -.25rem -.6rem 0; padding: .25rem calc(.6rem - 5px) .25rem .6rem; }
 .menu-list::-webkit-scrollbar { width: 5px; } .menu-list::-webkit-scrollbar-track { background: none; } .menu-list::-webkit-scrollbar-thumb { background: var(--lavender); border-radius: 3px; }
 @supports not selector(::-webkit-scrollbar) { .menu-list { scrollbar-width: thin; scrollbar-color: var(--lavender) transparent; } }
 .menu > * { flex: none; } .menu :is(a, .nav-group > button) { position: relative; display: flex; align-items: center; gap: .7rem; width: 100%; min-height: 2.5rem; padding: 0 .8rem; border-radius: var(--r-s); color: var(--soft); font-weight: 600; text-decoration: none; white-space: nowrap; }
@@ -169,17 +169,19 @@ table { border-collapse: separate; border-spacing: 0; width: 100%; } th, td { pa
 thead th { position: sticky; top: 0; z-index: 2; background: var(--raised); font-weight: 600; font-size: .8125rem; } thead tr + tr th { top: calc(1.22rem + 2 * var(--pad)); } .n { text-align: center; }
 th > div { display: flex; align-items: center; gap: .2rem; } .n > div { justify-content: center; } .th { font-weight: 600; white-space: nowrap; } .th i { font-style: normal; font-size: .6rem; margin-left: .25rem; } .th-f { padding: .25rem; color: var(--soft); opacity: .75; } .th-f:is(:hover, .on) { opacity: 1; color: var(--link); } .th-f.on .ic { fill: currentColor; } .th-f .ic { width: .95em; }
 tbody > tr > :first-child { position: sticky; left: 0; z-index: 1; background: var(--card); } thead th:first-child { left: 0; z-index: 3; } tbody tr:hover > * { background: var(--raised); } tbody th { font-weight: 600; }
-.data td:first-child { padding-left: calc(.7rem + var(--d, 0) * 1.1rem); font-weight: 600; } .data td { max-width: 24rem; overflow: hidden; text-overflow: ellipsis; } .data td:not(:first-child, .n) { white-space: normal; } .data td .meter { width: 3rem; margin-right: .5rem; }
+/* Columns keep their place on every page, so long text wraps inside its cell. The scroll bars have their own place too. */
+.data { table-layout: fixed; } .data :is(th, td) { padding-inline: .35rem; } .data td { overflow-wrap: anywhere; } .data :is(td:first-child, .group th, .zero) { white-space: normal; } .data .rate { width: 100%; max-width: 5.5rem; } .data .eq { text-align: left; } .data td .badge { white-space: normal; text-align: left; line-height: 1.2; gap: .25rem; padding-inline: .35rem; overflow-wrap: normal; } .table-wrap:has(.data) { overflow-y: scroll; } :root:has(.shell) { overflow-y: scroll; }
+.data :is(th, td):first-child { padding-left: calc(.5rem + var(--d, 0) * .6rem); } .data td:first-child { font-weight: 600; } .data td { max-width: 24rem; overflow: hidden; text-overflow: ellipsis; } .data td:not(:first-child, .n) { white-space: normal; } .data td .meter { width: 3rem; margin-right: .5rem; }
 .group > * { background: var(--idle-bg) !important; font-weight: 600; } .g1 > * { background: color-mix(in srgb, var(--idle-bg) 55%, var(--card)) !important; } .g2 > * { background: var(--card) !important; }
 .g0:is(.lv1, .lv2, .lv3) { --soft: #120E28; color: #120E28; } .g0:is(.lv1, .lv2, .lv3) > * { background: var(--c) !important; } .g0:is(.lv1, .lv2, .lv3) .rate .meter { background: rgb(255 255 255 / .55); } .g0:is(.lv1, .lv2, .lv3) .rate .meter i { background: #120E28; } .g1:is(.lv1, .lv2, .lv3) > * { background: color-mix(in srgb, var(--c) 20%, var(--card)) !important; } .under { display: block; color: var(--soft); font-weight: 400; }
 /* One level is chosen: its vendor rows are light, as they are below a level row. */
 .g0.tint:is(.lv1, .lv2, .lv3) { --soft: inherit; color: inherit; } .g0.tint:is(.lv1, .lv2, .lv3) > *, .data tbody tr.g0.tint { background: color-mix(in srgb, var(--c) 20%, var(--card)) !important; }
-.group button { text-align: left; display: flex; align-items: center; gap: .4rem; font-weight: 700; padding-left: calc(var(--d) * 1.1rem); } .group .meter { background: var(--line-2); } .group small { color: var(--soft); font-weight: 500; } :is(.group, .gr) [aria-expanded=true] > .ic { transform: rotate(90deg); }
+.group button { text-align: left; display: flex; align-items: center; gap: .4rem; font-weight: 700; } .group .meter { background: var(--line-2); } .group small { color: var(--soft); font-weight: 500; } :is(.group, .gr) [aria-expanded=true] > .ic { transform: rotate(90deg); }
 .none td { position: static !important; background: none !important; } .wrap { white-space: normal; min-width: 18rem; } .total > * { font-weight: 700; background: var(--idle-bg) !important; }
 .eq, .cell { color: var(--link); font-weight: 600; } .eq:hover, .cell:hover { text-decoration: underline; } .cell { color: inherit; } .cell small { color: var(--soft); font-weight: 400; margin-left: .25rem; }
 .matrix :is(th, td), .data thead th, .data .th { white-space: normal; } .matrix thead th, .data .th { line-height: 1.25; } .matrix th:first-child { min-width: 8rem; } .matrix thead th { text-align: left; } .matrix thead .n { text-align: center; } .matrix thead [colspan] { text-align: center; border-left: 1px solid var(--line-2); } .disc .meter { width: 4.5rem; margin-right: .5rem; } .disc b { font-weight: 600; }
 .data tr:hover .meter { background: var(--line-2); }
-.group button span { white-space: normal; flex: none; width: max-content; max-width: 10.5rem; } .p-daily .group button span { max-width: none; }
+.group button { max-width: 100%; } .group button .ic { flex: none; }
 .disc :is(th, td):not(:first-child) { text-align: center; padding-inline: .35rem; } .disc .badge { white-space: normal; text-align: left; max-width: 10rem; }
 .disc .cell { padding: .2rem .25rem; border-radius: 6px; } td .split { display: inline-flex; width: 4.5rem; height: 9px; gap: 1px; margin-right: .5rem; vertical-align: middle; }
 .pager { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; color: var(--soft); font-size: .8125rem; } .pager select { width: auto; } .row-actions { display: flex; gap: .4rem; }
@@ -238,11 +240,11 @@ tbody > tr > :first-child { position: sticky; left: 0; z-index: 1; background: v
 }
 /* Two columns: an odd last card takes the full width. */
 @media (max-width: 960px) { .three, .controls { grid-template-columns: repeat(2, minmax(0, 1fr)); } :is(.three, .controls) > :last-child:nth-child(odd) { grid-column: 1 / -1; } .body { padding-inline: 1rem; } }
-@media (max-width: 1500px) { .p-overall .badge { white-space: normal; text-align: left; line-height: 1.2; } th, td, .p-daily :is(th, td) { padding-inline: .35rem; } table { font-size: .8125rem; } thead th, .badge { font-size: .75rem; } th > div { flex-direction: column; gap: 0; align-items: flex-start; } .n > div { align-items: center; } .th-f { padding: .1rem; } .wrap { min-width: 11rem; } .data td:first-child .under { white-space: normal; } .group button span { max-width: 8rem; } .matrix .meter, .matrix .split { width: 3rem; margin-right: .3rem; } }
-@media (max-width: 1500px) { .body { padding-inline: 1rem; } .p-overall .card { padding-inline: .8rem; } .p-overall :is(th, td) { padding-inline: .25rem; } .p-overall .rate { width: 4rem; } .p-overall .data td:first-child { padding-left: calc(.4rem + var(--d, 0) * .5rem); } .p-overall .group button { padding-left: calc(var(--d) * .5rem); } }
+@media (max-width: 1500px) { th, td { padding-inline: .35rem; } table { font-size: .8125rem; } thead th, .badge { font-size: .75rem; } th > div { flex-direction: column; gap: 0; align-items: flex-start; } .n > div { align-items: center; } .th-f { padding: .1rem; } .wrap { min-width: 11rem; } .matrix .meter, .matrix .split { width: 3rem; margin-right: .3rem; } }
+@media (max-width: 1500px) { .body { padding-inline: 1rem; } .p-overall .card { padding-inline: .8rem; } }
 /* Each table row becomes a card */
 @media (max-width: 1040px) {
-  .table-wrap:has(.data, .flow, .by-level) { max-height: none; overflow: visible; border: 0; }
+  .table-wrap:has(.data, .flow, .by-level) { max-height: none; overflow: visible; border: 0; } .data colgroup { display: none; }
   :is(.data, .flow, .by-level), :is(.data, .flow, .by-level) tbody, .data thead { display: block; } :is(.flow, .by-level) thead, .by-level td.n { display: none; }
   .data thead tr { display: flex; overflow-x: auto; scrollbar-width: none; } th > div { flex-direction: row; align-items: center; } .data thead th { position: static; flex: none; }
   :is(.data, .flow, .by-level) tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 2rem; padding: .7rem .9rem; border-bottom: 1px solid var(--line-2); } :is(.data, .flow, .by-level) tbody tr > :first-child { grid-column: 1 / -1; }
@@ -251,7 +253,7 @@ tbody > tr > :first-child { position: sticky; left: 0; z-index: 1; background: v
   table { font-size: .875rem; }
   .data tbody td:first-child { display: block; text-align: left; } .data tbody td:first-child::before { content: none; }
   .data tbody .none { display: block; } .data .none td::before { content: none; } .data .none td { justify-content: center; }
-  .data tbody tr.group, .flow .total { background: var(--idle-bg); } .data tbody tr.g0:is(.lv1, .lv2, .lv3) { background: var(--c); } .data tbody tr.g1:is(.lv1, .lv2, .lv3) { background: color-mix(in srgb, var(--c) 20%, var(--card)); } .data tbody tr.group > :is(td, th) { background: none !important; } .group button span { flex: 0 1 auto; width: auto; max-width: none; }
+  .data tbody tr.group, .flow .total { background: var(--idle-bg); } .data tbody tr.g0:is(.lv1, .lv2, .lv3) { background: var(--c); } .data tbody tr.g1:is(.lv1, .lv2, .lv3) { background: color-mix(in srgb, var(--c) 20%, var(--card)); } .data tbody tr.group > :is(td, th) { background: none !important; }
   .by-level tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; gap: 0 1.25rem; } .by-level td::before { color: var(--soft); font-size: .8125rem; } .by-level td:nth-last-child(3)::before { content: 'CxL1'; } .by-level td:nth-last-child(2)::before { content: 'CxL2'; } .by-level td:last-child::before { content: 'CxL3'; }
 }
 @media (max-width: 600px) { .three, .controls { grid-template-columns: minmax(0, 1fr); } :is(.data, .flow) tbody tr { grid-template-columns: minmax(0, 1fr); } .by-level tbody tr { grid-template-columns: minmax(0, 1fr) !important; } .data .group td:not(:last-child, [data-label='% Completed']) { display: none; } }

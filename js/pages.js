@@ -146,11 +146,11 @@ export function overview(el) {
     id: 'overview', rows, unit: 'equipment', source: 'schedule', label: 'Progress by system and equipment', groups: [e => e.disc, e => e.type], search: e => [e.id, e.desc, e.vendor, e.type].join(' '), placeholder: 'Search ID, system or vendor',
     tools: html`<button class="btn toggle" data-only="overdue" aria-pressed="${only === 'overdue'}">Overdue only</button><button class="btn toggle" data-only="due" aria-pressed="${only === 'due'}">Due by EOD only</button>`,
     columns: [
-      { k: 'id', label: 'Equipment ID and Description', get: e => e.id, cell: e => html`${e.plain ? e.id : eqLink(e)}${under(e.desc)}` }, { k: 'vendor', label: 'Vendor', get: e => e.vendor },
-      ...LEVELS.map((l, i) => ({ k: 'l' + i, label: l, type: 'pct', get: e => e.lv[i] ? e.lv[i].rate : null, cell: e => mini(e, i) })),
-      { k: 'all', label: 'Overall', type: 'pct', get: e => get(e).actual }, { k: 'next', label: 'Next due', type: 'date', get: e => get(e).next }, { k: 'overdue', label: 'Overdue', type: 'num', get: e => get(e).overdue },
-      { k: 'status', label: 'Status', get: e => statusText(statusOf(get(e))), cell: e => badge(statusOf(get(e))) },
-      { k: 'disc', label: 'Discipline', get: e => e.disc, hide: true }, { k: 'type', label: 'System', get: e => e.type, hide: true }
+      { k: 'id', label: 'Equipment ID and Description', w: 15, get: e => e.id, cell: e => html`${e.plain ? e.id : eqLink(e)}${under(e.desc)}` }, { k: 'vendor', label: 'Vendor', w: 6.6, get: e => e.vendor },
+      ...LEVELS.map((l, i) => ({ k: 'l' + i, label: l, type: 'pct', w: i < 3 ? 4.7 : 5.2, get: e => e.lv[i] ? e.lv[i].rate : null, cell: e => mini(e, i) })),
+      { k: 'all', label: 'Overall', w: 4.4, type: 'pct', get: e => get(e).actual }, { k: 'next', label: 'Next due', w: 7.2, type: 'date', get: e => get(e).next }, { k: 'overdue', label: 'Overdue', w: 4.9, type: 'num', get: e => get(e).overdue },
+      { k: 'status', label: 'Status', w: 7.6, get: e => statusText(statusOf(get(e))), cell: e => badge(statusOf(get(e))) },
+      { k: 'disc', label: 'Discipline', w: 6.6, get: e => e.disc, hide: true }, { k: 'type', label: 'System', w: 9, get: e => e.type, hide: true }
     ],
     group: list => {
       const out = {}, sum = { total: 0, done: 0, actual: 0, plan: 0, overdue: 0 }, next = [];
@@ -183,6 +183,9 @@ function join(list) {
   return t;
 }
 
+/** First or last date of a group. Empty if none of its rows has a date. */
+const edge = (pick, dates) => { const list = dates.filter(d => d !== null && d !== undefined); return list.length ? day(pick(...list)) : ''; };
+
 /** Buttons that show one Cx level of a table. -1 is all levels. */
 const levelButtons = now => html`<div class="seg" role="group" aria-label="Cx level">${[-1, 0, 1, 2].map(l => html`<button ${l < 0 ? '' : html`class="lv${l + 1}"`} data-level="${l}" aria-pressed="${l === now}" data-tip="${CX_INFO[l] || 'All Cx levels'}">${LEVELS[l] || 'All'}</button>`)}</div>`;
 
@@ -208,12 +211,12 @@ export function daily(el) {
     legend: html`<span><b>Carry over</b> planned finish has passed</span><span><b>Planned today</b> the plan window includes this day</span><span><b>Due today</b> planned finish is this day</span><span><b>EOD</b> status reported at end of day</span>`,
     groupClass: list => 'lv' + (list[0].l + 1) + (dailyLevel < 0 ? '' : ' tint'),
     columns: [
-      { k: 'id', label: 'Equipment ID', get: r => r.e.id, cell: r => html`${eqLink(r.e)}${under(r.e.desc)}` }, { k: 'vendor', label: 'Vendor', get: r => r.e.vendor },
-      { k: 'start', label: 'Plan Start', type: 'date', get: r => r.c.start }, { k: 'finish', label: 'Plan Finish', type: 'date', get: r => r.c.finish },
-      { k: 'late', label: 'Days Late', type: 'num', get: r => r.late }, { k: 'cat', label: 'Plan Category', get: r => r.cat.replace('-', ' '), cell: r => html`${r.cat.replace('-', ' ')}${due(r) ? under('Due today') : ''}` }, { k: 'before', label: 'Status @ ' + (m.snap.planLabel || m.snap.previousLabel), get: r => r.c.before, text: statusText, cell: r => badge(r.c.before) },
-      { k: 'eod', label: 'EOD Status', get: r => r.eod, cell: r => r.eod ? badge(r.eod === 'Completed' ? 2 : r.eod === 'In Progress' ? 1 : 0) : html`<span class="zero">Not updated</span>` }
+      { k: 'id', label: 'Equipment ID', w: 15, get: r => r.e.id, cell: r => html`${eqLink(r.e)}${under(r.e.desc)}` }, { k: 'vendor', label: 'Vendor', w: 6.6, get: r => r.e.vendor },
+      { k: 'start', label: 'Plan Start', w: 7.4, type: 'date', get: r => r.c.start }, { k: 'finish', label: 'Plan Finish', w: 7.4, type: 'date', get: r => r.c.finish },
+      { k: 'late', label: 'Days Late', w: 4.6, type: 'num', get: r => r.late }, { k: 'cat', label: 'Plan Category', w: 7.8, get: r => r.cat.replace('-', ' '), cell: r => html`${r.cat.replace('-', ' ')}${due(r) ? under('Due today') : ''}` }, { k: 'before', label: 'Status @ ' + (m.snap.planLabel || m.snap.previousLabel), w: 8.2, get: r => r.c.before, text: statusText, cell: r => badge(r.c.before) },
+      { k: 'eod', label: 'EOD Status', w: 8.2, get: r => r.eod, cell: r => r.eod ? badge(r.eod === 'Completed' ? 2 : r.eod === 'In Progress' ? 1 : 0) : html`<span class="zero">Not updated</span>` }
     ],
-    group: list => ({ start: day(Math.min(...list.map(r => r.c.start ?? Infinity).filter(isFinite))), finish: day(Math.max(...list.map(r => r.c.finish ?? 0))), cat: html`${['Carry-over', 'Planned Today'].map(c => [c, list.filter(r => r.cat === c).length]).filter(x => x[1]).map(([c, n]) => html`<div>${num(n)} ${c.replace('-', ' ').toLowerCase()}</div>`)}<div>${num(list.filter(due).length)} due today</div>`, eod: num(list.filter(r => r.eod).length) + '/' + num(list.length) + ' updated' })
+    group: list => ({ start: edge(Math.min, list.map(r => r.c.start)), finish: edge(Math.max, list.map(r => r.c.finish)), cat: html`${['Carry-over', 'Planned Today'].map(c => [c, list.filter(r => r.cat === c).length]).filter(x => x[1]).map(([c, n]) => html`<div>${num(n)} ${c.replace('-', ' ').toLowerCase()}</div>`)}<div>${num(list.filter(due).length)} due today</div>`, eod: num(list.filter(r => r.eod).length) + '/' + num(list.length) + ' updated' })
   });
   on(el, 'click', '[data-level]', (e, b) => { show(+b.dataset.level); t.refresh(); });
   app.listed = () => t.matches().map(r => r.e);
@@ -240,13 +243,13 @@ export function overall(el) {
     tools: levelButtons(overallLevel), unit: 'equipment rows', source: 'progress', label: 'Overall status',
     groups, search: r => [r.e.id, r.e.desc, r.e.vendor, r.e.type].join(' '),
     columns: [
-      { k: 'id', label: 'Equipment ID', get: r => r.e.id, cell: r => html`${eqLink(r.e)}${under(r.e.disc + ' · ' + r.e.vendor)}` }, { k: 'start', label: 'Plan Start', type: 'date', get: r => r.c.start }, { k: 'finish', label: 'Plan Finish', type: 'date', get: r => r.c.finish },
-      { k: 'before', label: 'Status @ ' + m.snap.previousLabel, get: r => r.c.before, text: statusText, cell: r => badge(r.c.before) }, { k: 'now', label: 'Status EOD ' + eod, get: r => r.c.now, text: statusText, cell: r => badge(r.c.now) },
-      { k: 'rate', label: '% Completed', type: 'pct', get: () => null, filter: false },
-      { k: 'total', label: 'Total', type: 'num', get: () => null, filter: false }, { k: 'done', label: 'Completed', type: 'num', get: () => null, filter: false }, { k: 'active', label: 'In Progress', type: 'num', get: () => null, filter: false }, { k: 'idle', label: 'Not Started', type: 'num', get: () => null, filter: false },
-      { k: 'remark', label: 'Remark / EOD Update', get: r => r.c.remark }
+      { k: 'id', label: 'Equipment ID', w: 15, get: r => r.e.id, cell: r => html`${eqLink(r.e)}${under(r.e.disc + ' · ' + r.e.vendor)}` }, { k: 'start', label: 'Plan Start', w: 7.4, type: 'date', get: r => r.c.start }, { k: 'finish', label: 'Plan Finish', w: 7.4, type: 'date', get: r => r.c.finish },
+      { k: 'before', label: 'Status @ ' + m.snap.previousLabel, w: 7.4, get: r => r.c.before, text: statusText, cell: r => badge(r.c.before) }, { k: 'now', label: 'Status EOD ' + eod, w: 7.4, get: r => r.c.now, text: statusText, cell: r => badge(r.c.now) },
+      { k: 'rate', label: '% Completed', w: 5.6, type: 'pct', get: () => null, filter: false },
+      { k: 'total', label: 'Total', w: 3.8, type: 'num', get: () => null, filter: false }, { k: 'done', label: 'Completed', w: 5.5, type: 'num', get: () => null, filter: false }, { k: 'active', label: 'In Progress', w: 4.9, type: 'num', get: () => null, filter: false }, { k: 'idle', label: 'Not Started', w: 4.8, type: 'num', get: () => null, filter: false },
+      { k: 'remark', label: 'Remark / EOD Update', w: 6.8, get: r => r.c.remark }
     ],
-    group: list => ({ start: day(Math.min(...list.map(r => r.c.start ?? Infinity).filter(isFinite))), finish: day(Math.max(...list.map(r => r.c.finish ?? 0))), total: num(list.length), done: num(is(2)(list)), active: num(is(1)(list)), idle: num(is(0)(list)), rate: html`<span class="rate">${meter(is(2)(list) / list.length, 's-2')}${pct(is(2)(list) / list.length)}</span>` })
+    group: list => ({ start: edge(Math.min, list.map(r => r.c.start)), finish: edge(Math.max, list.map(r => r.c.finish)), total: num(list.length), done: num(is(2)(list)), active: num(is(1)(list)), idle: num(is(0)(list)), rate: html`<span class="rate">${meter(is(2)(list) / list.length, 's-2')}${pct(is(2)(list) / list.length)}</span>` })
   });
   on(el, 'click', '[data-level]', (e, b) => { show(+b.dataset.level); t.refresh(); });
   app.listed = () => t.matches().map(r => r.e);
@@ -363,8 +366,8 @@ export function equipment(el, params) {
   };
   t = table($('#t', el), {
     id: 'equipment', headerFilters: true, rows: () => updates ? scoped().filter(e => updates === 'all' ? news(e).length : news(e).includes(updates)) : scoped(), unit: 'equipment', source: 'progress', label: 'Equipment', filters: params?.filters, query: params?.query, search: e => [e.id, e.alias, e.desc, e.type, e.vendor].join(' '), placeholder: 'Search ID, description or vendor',
-    columns: [{ k: 'id', label: 'Equipment ID', get: e => e.id, cell: eqLink }, { k: 'desc', label: 'Description', get: e => e.desc }, { k: 'type', label: 'Type', get: e => e.type }, { k: 'vendor', label: 'Vendor', get: e => e.vendor }, { k: 'disc', label: 'Discipline', get: e => e.disc },
-      ...[0, 1, 2].map(i => ({ k: levelKey(i), label: LEVELS[i] + ' Status', get: e => e.lv[i]?.now, text: statusText, cell: e => e.lv[i] ? html`${badge(e.lv[i].now)}${isNew(e, i) ? under('was ' + statusText(e.lv[i].before).toLowerCase()) : ''}` : '' }))],
+    columns: [{ k: 'id', label: 'Equipment ID', w: 15, get: e => e.id, cell: eqLink }, { k: 'desc', label: 'Description', w: 11, get: e => e.desc }, { k: 'type', label: 'Type', w: 7.8, get: e => e.type }, { k: 'vendor', label: 'Vendor', w: 6.6, get: e => e.vendor }, { k: 'disc', label: 'Discipline', w: 6.6, get: e => e.disc },
+      ...[0, 1, 2].map(i => ({ k: levelKey(i), label: LEVELS[i] + ' Status', w: 7.4, get: e => e.lv[i]?.now, text: statusText, cell: e => e.lv[i] ? html`${badge(e.lv[i].now)}${isNew(e, i) ? under('was ' + statusText(e.lv[i].before).toLowerCase()) : ''}` : '' }))],
     onRows: rows => { if (t) drawUpdates(); $('#totals', el).innerHTML = html`${[0, 1, 2].map(i => { const t = totals(i, rows); return html`<section class="card level lv${i + 1}"><header><h3>${LEVELS[i]}</h3><p>${app.model.levels[i].name}</p></header>${stack(t, i, LEVELS[i], '', 'pct')}${countList(t, i)}</section>`; })}`; }
   });
   drawUpdates();

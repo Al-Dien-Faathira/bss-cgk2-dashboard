@@ -61,7 +61,7 @@ export const dataPage = page('data', (el, [box, draft, snaps], again) => {
   cardRows(el);
   if (sync) table($('#ids', el), {
     id: 'ids', rows: () => sync.pairs.map(p => ({ s: p[0], r: p[1], how: HOW[p[2]] || p[2], why: p[3] })), unit: 'schedule IDs', label: 'Equipment ID match', search: r => r.s + ' ' + (r.r || '') + ' ' + (r.why || ''),
-    columns: [{ k: 's', label: 'ID in Cx Schedule', get: r => r.s }, { k: 'r', label: 'ID in Equipment Register', get: r => r.r || '' }, { k: 'how', label: 'Match', get: r => r.how }, { k: 'why', label: 'Reason', get: r => r.why || '' }, { k: 'x', label: 'Correction', get: () => '', filter: false, cell: r => html`<button class="btn row-btn" data-map="${r.s}" data-now="${r.r || ''}">Change</button>` }]
+    columns: [{ k: 's', label: 'ID in Cx Schedule', w: 17, get: r => r.s }, { k: 'r', label: 'ID in Equipment Register', w: 17, get: r => r.r || '' }, { k: 'how', label: 'Match', w: 11, get: r => r.how }, { k: 'why', label: 'Reason', w: 17, get: r => r.why || '' }, { k: 'x', label: 'Correction', w: 7.6, get: () => '', filter: false, cell: r => html`<button class="btn row-btn" data-map="${r.s}" data-now="${r.r || ''}">Change</button>` }]
   });
 
   const refreshSync = (b, rebuild) => run(b, async () => {
@@ -144,7 +144,7 @@ export const logPage = page('log', (el, [first]) => {
   const draw = rows => {
     table($('#log', el), {
       id: 'log', rows: () => rows, unit: 'entries', label: 'Activity log', search: r => r.join(' '), emptyTitle: 'No activity in these dates', emptyText: 'Choose other dates.',
-      columns: [{ k: 't', label: 'Time (WIB)', get: r => r[0], cell: r => stamp(r[0]), filter: false }, ...['User', 'Role', 'Action', 'Detail', 'Location', 'Device'].map((l, i) => ({ k: l, label: l, get: r => r[i + 1], filter: l !== 'Detail' }))]
+      columns: [{ k: 't', label: 'Time (WIB)', w: 12, get: r => r[0], cell: r => stamp(r[0]), filter: false }, ...['User', 'Role', 'Action', 'Detail', 'Location', 'Device'].map((l, i) => ({ k: l, label: l, w: [9, 7, 11, 18, 9, 10][i], get: r => r[i + 1], filter: l !== 'Detail' }))]
     });
   };
   on(el, 'change', 'input[type=date]', () => {

@@ -15,7 +15,8 @@ const show = (c, v) => v === null || v === undefined || v === '' ? '' : c.type =
 const isRange = c => c.type === 'num' || c.type === 'date' || c.type === 'pct';
 
 /**
- * o.columns: [{ k, label, get, cell, text, type, filter, hide }]   o.rows: () => rows
+ * o.columns: [{ k, label, w, get, cell, text, type, filter, hide }]   o.rows: () => rows
+ * w: width in em. It keeps every column in its place, whatever the rows of a page contain.
  * o.groups: [row => value]   o.group: (rows, value, depth) => { columnKey: html }
  * o.groupClass: rows => class name of a group row
  * o.headerFilters: show the discipline and vendor filter next to the search box
@@ -34,7 +35,7 @@ export function table(host, o) {
       <button class="btn icon" data-cols aria-label="Show or hide columns" data-tip="Show or hide columns" aria-expanded="false">${icon('columns')}</button>
       ${o.source ? sourceButton(o.source) : ''}</div>
     <div class="chips"></div>${o.legend ? html`<div class="legend">${o.legend}</div>` : ''}
-    <div class="table-wrap" tabindex="0" role="region" aria-label="${o.label || 'Table'}"><table class="data"><thead></thead><tbody></tbody></table></div>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="${o.label || 'Table'}"><table class="data"><colgroup></colgroup><thead></thead><tbody></tbody></table></div>
     <div class="pager"></div>`;
 
   const passes = (row, skip) => {
@@ -77,6 +78,7 @@ export function table(host, o) {
   function draw() {
     const cols = o.columns.filter(c => !st.hidden.has(c.k)), size = app.prefs.rows, pages = Math.max(1, Math.ceil(lines.length / size));
     page = Math.min(page, pages - 1);
+    $('colgroup', host).innerHTML = html`${cols.map(c => html`<col style="width:${c.w}em">`)}`;
     $('thead', host).innerHTML = html`<tr>${cols.map(c => html`<th scope="col" class="${isRange(c) ? 'n' : ''}" aria-sort="${st.sort?.k === c.k ? (st.sort.dir > 0 ? 'ascending' : 'descending') : 'none'}"><div>
       <button class="th" data-sort="${c.k}" data-tip="Sort by ${c.label}">${c.label}${st.sort?.k === c.k ? html`<i>${st.sort.dir > 0 ? '▲' : '▼'}</i>` : ''}</button>
       ${c.filter === false ? '' : html`<button class="th-f ${st.f[c.k] ? 'on' : ''}" data-filter="${c.k}" aria-label="Filter ${c.label}" data-tip="Filter ${c.label}" aria-expanded="false">${icon('filter')}</button>`}</div></th>`)}</tr>`;
