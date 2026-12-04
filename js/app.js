@@ -46,6 +46,7 @@ function loginPage(message = '') {
       app.token = r.token;
       sessionStorage.setItem('bss-token', r.token);
       play('success');
+      early = r.data ? Promise.resolve(r.data) : null;
       await start(r);
     } catch (err) { error.textContent = err.message; play('error'); button.disabled = false; button.textContent = 'Sign in'; form.password.select(); }
   };
