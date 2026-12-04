@@ -138,7 +138,7 @@ const FIELDS = {
   Workbooks: [['progress_keyword', 'Progress file name contains'], ['activity_keyword', 'Daily activity file name contains'], ['schedule_keyword', 'Schedule file name contains'], ['schedule_group', 'Schedule group pattern'], ['level_pattern', 'Cx level pattern'], ['sync_minutes', 'Automatic sync', [[0, 'Off'], [30, 'Every 30 minutes'], [60, 'Every 60 minutes']]]],
   Storage: [['retention_days', 'Keep snapshots (days)', 'number'], ['log_days', 'Keep activity log (days)', 'number'], ['trash_old_files', 'Trash old files', 'bool', 'Moves the old workbooks to the trash after publishing']],
   'Sign-in': [['idle_minutes', 'Inactivity limit (minutes)', 'number'], ['session_hours', 'Longest session (hours)', 'number'], ['password_min', 'Password length (minimum)', 'number'], ['login_attempts', 'Attempts before lockout', 'number'], ['lockout_minutes', 'Lockout (minutes)', 'number'], ['maintenance', 'Maintenance mode', 'bool', 'Only developers can sign in']],
-  Protection: [['anti_copy', 'Block copying', 'bool'], ['watermark', 'Show watermark', 'bool'], ['block_print', 'Block printing', 'bool']]
+  Protection: [['anti_copy', 'Block copying', 'bool'], ['block_print', 'Block printing', 'bool']]
 };
 
 export async function systemPage(host) {

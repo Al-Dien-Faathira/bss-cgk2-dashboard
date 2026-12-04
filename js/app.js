@@ -84,7 +84,6 @@ async function signOut(message = '', tell = true, idle = false) {
   shownKey = '';
   clearLayers(); forgetTables();
   sessionStorage.removeItem('bss-token');
-  $('#watermark').style.backgroundImage = '';
   loginPage(message);
 }
 whenSignedOut(message => { if (app.user) signOut(message, false); });
@@ -335,14 +334,11 @@ function watchIdle() {
   }, 1000);
 }
 
-/* ---------- Copy protection and watermark ---------- */
+/* ---------- Copy protection ---------- */
 function protect() {
-  const s = app.settings, mark = $('#watermark');
+  const s = app.settings;
   document.body.classList.toggle('no-copy', !!s.anti_copy);
   document.body.classList.toggle('no-print', !!s.block_print);
-  if (!s.watermark || !app.user) { mark.style.backgroundImage = ''; return; }
-  const text = `${app.user.username} · ${day(today())} ${time(Date.now())}`.replace(/[<&]/g, '');
-  mark.style.backgroundImage = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="380" height="230"><text x="20" y="150" transform="rotate(-24 190 115)" font-family="sans-serif" font-size="15" fill="#8A86A6" fill-opacity=".13">${text}</text></svg>`)}")`;
 }
 const mayCopy = e => !app.settings.anti_copy || e.target.closest?.('input, textarea, select, .can-copy');
 ['contextmenu', 'copy', 'cut', 'dragstart'].forEach(t => document.addEventListener(t, e => { if (!mayCopy(e)) e.preventDefault(); }));
