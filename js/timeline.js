@@ -40,8 +40,9 @@ export function timeline(el, params) {
       <div class="level-chips" role="group" aria-label="Cx level">${LEVELS.map((l, i) => html`<button data-level="${i}" aria-pressed="false" data-tip="${m.levels[i].name}: ${statusText(top[i])}">${dot(top[i])}${l}</button>`)}</div>
       <button class="btn" data-pick="system" aria-expanded="false">System${icon('down')}</button><button class="btn" data-pick="status" aria-expanded="false">Status${icon('down')}</button>
       <div class="seg" role="group" aria-label="Time window">${Object.keys(WINDOWS).map(w => html`<button data-win="${w}" data-tip="Next ${plural(+w, 'month')} from the data date">${w}M</button>`)}</div>
+      <button class="btn" data-cols></button>
       <label class="searchbox">${icon('search')}<select data-by aria-label="Search by">${FIELDS.map(([k, v]) => html`<option value="${k}" ${k === f.by ? html`selected` : ''}>${v}</option>`)}</select><input type="search" placeholder="Search activities" aria-label="Search activities" value="${f.q}"></label><span data-filters></span>
-      <span class="tool-end"><button class="btn" data-cols></button><button class="btn" data-exp="1">Expand all</button><button class="btn" data-exp="0">Collapse all</button>
+      <span class="tool-end"><button class="btn" data-exp="1">Expand all</button><button class="btn" data-exp="0">Collapse all</button>
       <button class="btn" data-jump data-tip="Scroll to the data date">${icon('target')}Data date</button>${sourceButton('schedule')}</span></div>
     <div class="chips"></div>
     <div class="legend gantt-legend"><span><b>Circles 1 to 5</b> status of CxL1 to CxL5 for that equipment</span>${STATES.map(s => html`<span>${dot(s)}${statusText(s)}</span>`)}${info('The ring marks the level of that row. A group bar shows the share of each status. Filled part of a bar is complete. « means the activity started before the visible dates. No Cx status means no progress has been reported for that line. CxL1 to CxL3 dates come from the Daily Cx Work Summary, CxL4 and CxL5 dates from the Cx Schedule.')}</div>
