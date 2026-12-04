@@ -99,16 +99,17 @@ function sheetTable(t) {
 }
 
 /* ---------- Cx schedule: overview ---------- */
+let overviewLevel = -1, overviewOnly = ''; // stay as chosen while the filters change
 export function overview(el) {
   const m = app.model;
-  let level = -1, only = '';
+  let level = overviewLevel, only = overviewOnly;
   const lv = [0, 1, 2, 3, 4].map(levelNumbers);
   const discs = m.disciplines.filter(d => !app.disc.size || app.disc.has(d));
   const cellOf = (d, i) => i < 3 ? totals(i, scoped().filter(e => e.disc === d)) : totals(i, laterItems(i).filter(n => n.disc === d));
   const split = t => html`<span class="split">${counts(t).filter(x => x[0] && x[1] || !x[0]).map(([s, n]) => html`<i class="st${s}" style="flex-grow:${n}"></i>`)}</span>`;
   const rate = t => t.total ? (t.reported ? html`${split(t)}<b>${pct(t.actual)}</b>` : html`<span class="zero">Not reported</span>`) : html`<span class="zero">–</span>`;
 
-  el.innerHTML = html`${legend()}<div class="cards five">${lv.map((t, i) => html`<button class="card level lv${i + 1}" data-level="${i}" aria-pressed="false" data-tip="Show ${LEVELS[i]} in the tables below">
+  el.innerHTML = html`${legend()}<div class="cards five">${lv.map((t, i) => html`<button class="card level lv${i + 1}" data-level="${i}" aria-pressed="${i === level}" data-tip="Show ${LEVELS[i]} in the tables below">
       <header><h3>${LEVELS[i]}</h3><p>${m.levels[i].name}</p></header>
       ${t.reported ? html`<div class="figure"><strong>${pct(t.actual)}</strong><span>actual</span></div>` : html`<div class="figure"><strong class="soft">Not started</strong></div>`}${split(t)}
       <dl class="pair"><div><dt>Planned</dt><dd>${pct(t.plan)}</dd></div><div><dt>Variance</dt><dd>${t.reported ? varianceTag(t.variance) : '–'}</dd></div></dl>
@@ -118,7 +119,7 @@ export function overview(el) {
     <p class="note">CxL1 to CxL3 progress comes from the Daily Cx Work Summary. CxL4 and CxL5 show the Cx Schedule; no progress has been reported for them yet.</p>
     <section class="card"><div class="section-head"><h2>Progress by discipline</h2>${info(EV)}</div><div class="table-wrap"><table class="matrix disc"><thead><tr><th scope="col">Discipline</th>${LEVELS.map((l, i) => html`<th scope="col" data-tip="${CX_INFO[i]}">${l}</th>`)}<th class="n" scope="col">Overall</th><th class="n" scope="col">Overdue</th><th scope="col">Status</th></tr></thead>
       <tbody>${discs.map(d => { const c = [0, 1, 2, 3, 4].map(i => cellOf(d, i)), all = join(c); return html`<tr><th scope="row"><button class="eq" data-disc="${d}" data-level="-1">${d}</button></th>${c.map((t, i) => html`<td>${t.total ? html`<button class="cell" data-disc="${d}" data-level="${i}">${rate(t)}</button>` : rate(t)}</td>`)}<td class="n">${split(all)}<b>${pct(all.actual)}</b></td><td class="n ${all.overdue ? 'warn' : ''}">${num(all.overdue)}</td><td>${badge(all.status)}</td></tr>`; })}</tbody></table></div></section>
-    <section class="card"><div class="section-head"><h2>Progress by system and equipment</h2><span id="level-name" class="soft"></span></div><div id="systems"></div></section>`;
+    <section class="card"><div class="section-head"><h2>Progress by system and equipment</h2><span id="level-name" class="soft">${level < 0 ? '' : LEVELS[level] + ' only'}</span></div><div id="systems"></div></section>`;
 
   cardRows(el);
   const picked = () => level < 0 ? [0, 1, 2, 3, 4] : [level];
@@ -126,10 +127,10 @@ export function overview(el) {
     const cs = picked().map(i => e.lv[i]).filter(Boolean), open = cs.filter(c => c.now !== 2 && c.finish !== null);
     return { total: cs.length, done: cs.filter(c => c.now === 2).length, actual: cs.reduce((s, c) => s + c.rate, 0) / (cs.length || 1), plan: cs.reduce((s, c) => s + c.plan, 0) / (cs.length || 1), overdue: cs.filter(c => c.overdue).length, due: cs.filter(c => c.due).length, next: open.length ? Math.min(...open.map(c => c.finish)) : null };
   };
-  const cache = new Map(), get = e => { const k = level; let x = cache.get(e); if (!x || x.k !== k) cache.set(e, x = { k, ...one(e) }); return x; };
+  const cache = new WeakMap(), get = e => { const k = level; let x = cache.get(e); if (!x || x.k !== k) cache.set(e, x = { k, ...one(e) }); return x; };
   const rows = () => {
     let list = level === 4 ? laterItems(4).map(n => ({ id: n.name, desc: n.up.name, type: n.up.name, vendor: '', disc: n.disc || 'All disciplines', plain: true, lv: [null, null, null, null, { start: n.start, finish: n.finish, now: null, rate: 0, plan: 0 }] })) : scoped().filter(e => level < 0 || e.lv[level]);
-    if (level === 4) return rows.last ||= list;
+    if (level === 4) return list;
     if (only) list = list.filter(e => get(e)[only]);
     return m.disciplines.flatMap(d => list.filter(e => e.disc === d));
   };
@@ -137,7 +138,7 @@ export function overview(el) {
   const mini = (e, i) => e.lv[i] ? (i < 3 ? html`${meter(e.lv[i].rate, tone(e.lv[i]))}<b>${pct(e.lv[i].rate)}</b>` : html`<span class="zero">Not reported</span>`) : html`<span class="zero">–</span>`;
   const t = table($('#systems', el), {
     id: 'overview', rows, unit: 'equipment', source: 'schedule', label: 'Progress by system and equipment', groups: [e => e.disc, e => e.type], search: e => [e.id, e.desc, e.vendor, e.type].join(' '), placeholder: 'Search ID, system or vendor',
-    tools: html`<button class="btn toggle" data-only="overdue" aria-pressed="false">Overdue only</button><button class="btn toggle" data-only="due" aria-pressed="false">Due by EOD only</button>`,
+    tools: html`<button class="btn toggle" data-only="overdue" aria-pressed="${only === 'overdue'}">Overdue only</button><button class="btn toggle" data-only="due" aria-pressed="${only === 'due'}">Due by EOD only</button>`,
     columns: [
       { k: 'id', label: 'Equipment ID and Description', get: e => e.id, cell: e => html`${e.plain ? e.id : eqLink(e)}${under(e.desc)}` }, { k: 'vendor', label: 'Vendor', get: e => e.vendor },
       ...LEVELS.map((l, i) => ({ k: 'l' + i, label: l, type: 'pct', get: e => e.lv[i] ? e.lv[i].rate : null, cell: e => mini(e, i) })),
@@ -154,7 +155,7 @@ export function overview(el) {
     }
   });
   const choose = (n, d) => {
-    level = n; rows.last = null;
+    level = overviewLevel = n;
     $$('.card[data-level]', el).forEach(b => b.setAttribute('aria-pressed', +b.dataset.level === n));
     $('#level-name', el).textContent = n < 0 ? '' : LEVELS[n] + ' only';
     if (d !== undefined) t.set('disc', d ? [d] : null); else t.refresh();
@@ -164,7 +165,8 @@ export function overview(el) {
     choose(card && n === level ? -1 : n, card ? undefined : b.dataset.disc);
     if (!card) $('#systems', el).scrollIntoView({ behavior: calm() ? 'auto' : 'smooth', block: 'start' });
   });
-  on(el, 'click', '[data-only]', (e, b) => { only = only === b.dataset.only ? '' : b.dataset.only; $$('[data-only]', el).forEach(x => x.setAttribute('aria-pressed', x.dataset.only === only)); t.refresh(); });
+  on(el, 'click', '[data-only]', (e, b) => { only = overviewOnly = only === b.dataset.only ? '' : b.dataset.only; $$('[data-only]', el).forEach(x => x.setAttribute('aria-pressed', x.dataset.only === only)); t.refresh(); });
+  app.listed = () => t.matches();
 }
 
 function join(list) {
@@ -183,7 +185,7 @@ let dailyLevel = -1; // stays on the chosen level while the filters change
 export function daily(el) {
   const m = app.model;
   const date = m.snap.planDate || m.date;
-  const rows = m.snap.daily.map(r => { const e = m.eq[r[1]], c = e.lv[r[0]]; return { l: r[0], e, c: r.length > 7 ? { before: r[7], start: r[8], finish: r[9] } : c, late: r[2], cat: r[3], eod: r[4] }; }).filter(r => inScope(r.e));
+  const rows = m.snap.daily.map(r => { const e = m.eq[r[1]], c = e.lv[r[0]]; return { l: r[0], e, c: r.length > 7 ? { before: r[7], start: r[8], finish: r[9] } : c, late: r[2], cat: r[3], eod: r[4] }; });
   const due = r => r.c.finish === date, byLevel = r => `${LEVELS[r.l]} - ${m.levels[r.l].name}`, groups = [];
   const show = l => { dailyLevel = l; groups.splice(0, 2, ...(l < 0 ? [byLevel] : []), r => `${r.e.vendor} · ${r.e.type}`); $$('[data-level]', el).forEach(b => b.setAttribute('aria-pressed', +b.dataset.level === l)); };
   /** The tiles count the rows that are left after every filter of the table. */
@@ -195,7 +197,7 @@ export function daily(el) {
   el.innerHTML = html`<div class="day-nav"><button class="btn" data-day="1">${icon('left')}Previous</button><h2>${day(date)}</h2><button class="btn" data-day="-1">Next${icon('right')}</button></div>
     <dl class="tiles"></dl><section class="card" id="t"></section>`;
   const t = table($('#t', el), {
-    id: 'daily', headerFilters: true, rows: () => dailyLevel < 0 ? rows : rows.filter(r => r.l === dailyLevel), onRows: tiles, tools: levelButtons(dailyLevel), unit: 'activities', source: 'activity', label: 'Daily activity',
+    id: 'daily', headerFilters: true, rows: () => rows.filter(r => inScope(r.e) && (dailyLevel < 0 || r.l === dailyLevel)), onRows: tiles, tools: levelButtons(dailyLevel), unit: 'activities', source: 'activity', label: 'Daily activity',
     emptyTitle: 'No activities planned', emptyText: 'The daily plan has no rows for this selection.', groups, search: r => [r.e.id, r.e.desc, r.e.vendor, r.e.type].join(' '),
     legend: html`<span><b>Carry over</b> planned finish has passed</span><span><b>Planned today</b> the plan window includes this day</span><span><b>Due today</b> planned finish is this day</span><span><b>EOD</b> status reported at end of day</span>`,
     groupClass: list => 'lv' + (list[0].l + 1) + (dailyLevel < 0 ? '' : ' tint'),
@@ -208,6 +210,7 @@ export function daily(el) {
     group: list => ({ start: day(Math.min(...list.map(r => r.c.start ?? Infinity).filter(isFinite))), finish: day(Math.max(...list.map(r => r.c.finish ?? 0))), cat: html`${['Carry-over', 'Planned Today'].map(c => [c, list.filter(r => r.cat === c).length]).filter(x => x[1]).map(([c, n]) => html`<div>${num(n)} ${c.replace('-', ' ').toLowerCase()}</div>`)}<div>${num(list.filter(due).length)} due today</div>`, eod: num(list.filter(r => r.eod).length) + '/' + num(list.length) + ' updated' })
   });
   on(el, 'click', '[data-level]', (e, b) => { show(+b.dataset.level); t.refresh(); });
+  app.listed = () => t.matches().map(r => r.e);
   ask('listSnapshotDates').then(list => {
     // One entry per day: a day that was published twice shows its latest version.
     const all = [...list].sort((a, b) => b.planDate - a.planDate || b.publishedAt - a.publishedAt);
@@ -219,7 +222,7 @@ export function daily(el) {
 /* ---------- Overall status ---------- */
 let overallLevel = -1; // stays on the chosen level while the filters change
 export function overall(el) {
-  const m = app.model, rows = m.snap.order.flatMap((list, l) => list.map(i => ({ l, e: m.eq[i], c: m.eq[i].lv[l] }))).filter(r => inScope(r.e));
+  const m = app.model, rows = m.snap.order.flatMap((list, l) => list.map(i => ({ l, e: m.eq[i], c: m.eq[i].lv[l] })));
   const eod = dayShort(m.date).replace(/^0/, '').replace('-', ' ');
   el.innerHTML = '<section class="card" id="t"></section>';
   const is = s => list => list.filter(r => r.c.now === s).length;
@@ -227,7 +230,7 @@ export function overall(el) {
   const show = l => { overallLevel = l; groups.splice(0, 3, ...(l < 0 ? [byLevel] : []), ...rest); $$('[data-level]', el).forEach(b => b.setAttribute('aria-pressed', +b.dataset.level === l)); };
   show(overallLevel);
   const t = table($('#t', el), {
-    id: 'overall', headerFilters: true, groupClass: list => overallLevel < 0 ? 'lv' + (list[0].l + 1) : '', rows: () => overallLevel < 0 ? rows : rows.filter(r => r.l === overallLevel),
+    id: 'overall', headerFilters: true, groupClass: list => overallLevel < 0 ? 'lv' + (list[0].l + 1) : '', rows: () => rows.filter(r => inScope(r.e) && (overallLevel < 0 || r.l === overallLevel)),
     tools: levelButtons(overallLevel), unit: 'equipment rows', source: 'progress', label: 'Overall status',
     groups, search: r => [r.e.id, r.e.desc, r.e.vendor, r.e.type].join(' '),
     columns: [
@@ -240,6 +243,7 @@ export function overall(el) {
     group: list => ({ start: day(Math.min(...list.map(r => r.c.start ?? Infinity).filter(isFinite))), finish: day(Math.max(...list.map(r => r.c.finish ?? 0))), total: num(list.length), done: num(is(2)(list)), active: num(is(1)(list)), idle: num(is(0)(list)), rate: html`<span class="rate">${meter(is(2)(list) / list.length, 's-2')}${pct(is(2)(list) / list.length)}</span>` })
   });
   on(el, 'click', '[data-level]', (e, b) => { show(+b.dataset.level); t.refresh(); });
+  app.listed = () => t.matches().map(r => r.e);
 }
 
 /* ---------- Vendor status ---------- */
@@ -291,6 +295,7 @@ export function scurve(el) {
       <tbody>${list.map(s => { const t = totals(s.level, m.eq.filter(e => !s.discipline || e.disc === s.discipline)), [p, a] = now(s); return html`<tr><th scope="row">${name(s)}</th><td class="n">${num(t.total)}</td><td class="n">${num(t.done)}</td><td class="n">${num(t.active)}</td><td class="n">${num(t.idle)}</td><td class="n">${pct(p)}</td><td class="n">${pct(a)}</td><td class="n">${varianceTag((a - p) * 100)}</td></tr>`; })}</tbody></table></div>`;
     cardRows($('#numbers', el));
   }
+  app.listed = () => view === 'level' ? m.eq : m.eq.filter(e => e.lv[level]);
   on(el, 'click', '[data-view]', (e, b) => { view = b.dataset.view; draw(); });
   on(el, 'click', '[data-level]', (e, b) => { level = curveLevel = +b.dataset.level; draw(); });
   on(el, 'click', '[data-hide]', (e, b) => { const k = b.dataset.hide; hidden.has(k) ? hidden.delete(k) : hidden.add(k); draw(); });
@@ -335,15 +340,15 @@ function curve(host, pts, date, hidden) {
 
 /* ---------- Equipment ---------- */
 export function equipment(el, params) {
-  const all = scoped();
   el.innerHTML = html`<div id="totals" class="cards three"></div><section class="card" id="t"></section>`;
   const t = table($('#t', el), {
-    id: 'equipment', headerFilters: true, rows: () => all, unit: 'equipment', source: 'progress', label: 'Equipment', filters: params?.filters, query: params?.query, search: e => [e.id, e.alias, e.desc, e.type, e.vendor].join(' '), placeholder: 'Search ID, description or vendor',
+    id: 'equipment', headerFilters: true, rows: scoped, unit: 'equipment', source: 'progress', label: 'Equipment', filters: params?.filters, query: params?.query, search: e => [e.id, e.alias, e.desc, e.type, e.vendor].join(' '), placeholder: 'Search ID, description or vendor',
     columns: [{ k: 'id', label: 'Equipment ID', get: e => e.id, cell: eqLink }, { k: 'desc', label: 'Description', get: e => e.desc }, { k: 'type', label: 'Type', get: e => e.type }, { k: 'vendor', label: 'Vendor', get: e => e.vendor }, { k: 'disc', label: 'Discipline', get: e => e.disc },
       ...[0, 1, 2].map(i => ({ k: levelKey(i), label: LEVELS[i] + ' Status', get: e => e.lv[i]?.now, text: statusText, cell: e => e.lv[i] ? badge(e.lv[i].now) : '' }))],
     onRows: rows => { $('#totals', el).innerHTML = html`${[0, 1, 2].map(i => { const t = totals(i, rows); return html`<section class="card level lv${i + 1}"><header><h3>${LEVELS[i]}</h3><p>${app.model.levels[i].name}</p></header>${stack(t, i, LEVELS[i], '', 'pct')}${countList(t, i)}</section>`; })}`; }
   });
   on(el, 'click', '[data-go]', (e, b) => t.set(levelKey(+b.dataset.go), [+b.dataset.s]));
+  app.listed = () => t.matches();
 }
 
 /* ---------- Equipment detail panel (opened from any menu) ---------- */

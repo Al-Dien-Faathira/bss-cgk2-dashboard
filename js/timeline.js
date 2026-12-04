@@ -50,20 +50,19 @@ export function timeline(el, params) {
   let shown = [], wide = innerWidth >= 1600, px = 24, from = date, days = 30, left = 0, hits = 0;
 
   const text = n => ({ all: [n.name, n.alias, n.eq?.desc, n.system, n.disc].join(' '), id: n.eq ? n.name + ' ' + n.alias : '', system: n.system, name: n.name, disc: n.disc })[f.by].toLowerCase();
+  /** Activities left after every filter. */
+  const matches = () => {
+    const to = date + WINDOWS[f.win], q = f.q.trim().toLowerCase();
+    return nodes.filter(n => n.leaf && n.start !== null
+      && (!f.level.size || f.level.has(n.level)) && (!f.system.size || f.system.has(n.system)) && (!f.status.size || f.status.has(n.status))
+      && inHeader(n) && n.start <= to && (n.finish >= date || n.status === 'overdue') && (!q || text(n).includes(q)));
+  };
+  app.listed = () => matches().map(n => ({ disc: n.disc, vendor: n.eq?.vendor }));
   function compute() {
     from = date - Math.round(WINDOWS[f.win] * .12);
-    const to = date + WINDOWS[f.win], q = f.q.trim().toLowerCase(), keep = new Uint8Array(nodes.length);
-    days = to - from + 1; hits = 0;
-    for (const n of nodes) {
-      if (!n.leaf || n.start === null) continue;
-      if (f.level.size && !f.level.has(n.level) || f.system.size && !f.system.has(n.system) || f.status.size && !f.status.has(n.status)) continue;
-      if (!inHeader(n)) continue;
-      const late = n.status === 'overdue';
-      if (n.start > to || (n.finish < date && !late)) continue;
-      if (q && !text(n).includes(q)) continue;
-      hits++;
-      for (let p = n; p && !keep[p.i]; p = p.up) keep[p.i] = 1;
-    }
+    const q = f.q.trim(), keep = new Uint8Array(nodes.length), list = matches();
+    days = date + WINDOWS[f.win] - from + 1; hits = list.length;
+    for (const n of list) for (let p = n; p && !keep[p.i]; p = p.up) keep[p.i] = 1;
     shown = [];
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i];

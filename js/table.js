@@ -46,10 +46,13 @@ export function table(host, o) {
     return true;
   };
 
+  /** Rows left after the search and every column filter, except the filter of column skip. */
+  const matches = (skip, all = o.rows()) => { const q = st.q.trim().toLowerCase(); return all.filter(r => passes(r, skip) && (!q || o.search(r).toLowerCase().includes(q))); };
+
   function compute() {
-    const all = o.rows(), q = st.q.trim().toLowerCase();
+    const all = o.rows();
     total = all.length;
-    let rows = all.filter(r => passes(r) && (!q || o.search(r).toLowerCase().includes(q)));
+    let rows = matches('', all);
     count = rows.length;
     o.onRows?.(rows);
     if (st.sort) {
@@ -57,7 +60,7 @@ export function table(host, o) {
       rows = [...rows].sort((a, b) => { const x = get(a) ?? '', y = get(b) ?? ''; return (x === y ? 0 : x === '' ? 1 : y === '' ? -1 : (x < y ? -1 : 1) * dir); });
     }
     lines = [];
-    const opened = st.all || !!q;
+    const opened = st.all || !!st.q.trim();
     const walk = (list, depth, path) => {
       if (!o.groups || depth === o.groups.length) return list.forEach(r => lines.push({ row: r, depth }));
       const map = new Map();
@@ -85,7 +88,9 @@ export function table(host, o) {
       body.innerHTML = html`${lines.slice(page * size, (page + 1) * size).map(l => {
         if (l.rows) {
           const extra = o.group ? o.group(l.rows, l.group, l.depth) : {};
-          return html`<tr class="group g${l.depth} ${o.groupClass?.(l.rows) || ''}">${cols.map((c, i) => i ? html`<td data-label="${c.label}" class="${isRange(c) ? 'n' : ''}">${extra[c.k]}</td>` : html`<th scope="row" style="--d:${l.depth}"><button data-group="${l.key}" aria-expanded="${l.open}">${icon('right')}<span>${l.group || 'Not set'}</span><small>${num(l.rows.length)}</small></button></th>`)}</tr>`;
+          // The group name may use the empty cells next to it. The count always stays on the line where the name ends.
+          const filled = cols.findIndex((c, i) => i && extra[c.k] !== undefined), span = filled < 0 ? cols.length : filled;
+          return html`<tr class="group g${l.depth} ${o.groupClass?.(l.rows) || ''}"><th scope="row" colspan="${span}" style="--d:${l.depth}"><button data-group="${l.key}" aria-expanded="${l.open}">${icon('right')}<span>${l.group || 'Not set'} <small>(${num(l.rows.length)})</small></span></button></th>${cols.slice(span).map(c => html`<td data-label="${c.label}" class="${isRange(c) ? 'n' : ''}">${extra[c.k]}</td>`)}</tr>`;
         }
         return html`<tr class="${o.rowClass?.(l.row) || ''}">${cols.map((c, i) => html`<td data-label="${c.label}" class="${isRange(c) ? 'n' : ''}" style="${i || !l.depth ? '' : '--d:' + l.depth}">${c.cell ? c.cell(l.row) : show(c, c.get(l.row))}</td>`)}</tr>`;
       })}`;
@@ -116,7 +121,7 @@ export function table(host, o) {
       return;
     }
     const counts = new Map();
-    for (const r of o.rows()) if (passes(r, k)) { const v = c.get(r) ?? ''; counts.set(v, (counts.get(v) || 0) + 1); }
+    for (const r of matches(k)) { const v = c.get(r) ?? ''; counts.set(v, (counts.get(v) || 0) + 1); }
     const values = [...counts.keys()].sort((a, b) => a < b ? -1 : 1);
     multiSelect(btn, values.map(v => [v, show(c, v) || 'Blank', counts.get(v)]), f?.set || new Set(), set => { if (set.size) st.f[k] = { set }; else delete st.f[k]; refresh(); });
   }
@@ -132,7 +137,7 @@ export function table(host, o) {
   on(host, 'click', '[data-cols]', (e, t) => multiSelect(t, o.columns.slice(1).map(c => [c.k, c.label]), new Set(o.columns.slice(1).map(c => c.k).filter(k => !st.hidden.has(k))), set => { st.hidden = new Set(o.columns.slice(1).map(c => c.k).filter(k => !set.has(k))); draw(); }, 'end'));
   $('.searchbox input', host).addEventListener('input', debounce(e => { st.q = e.target.value; refresh(); }, 180));
   refresh();
-  return { refresh, set(k, values) { if (values) st.f[k] = { set: new Set(values) }; else delete st.f[k]; refresh(); } };
+  return { refresh, matches, set(k, values) { if (values) st.f[k] = { set: new Set(values) }; else delete st.f[k]; refresh(); } };
 }
 
 /** Checkbox list in a popover. options: [value, label, count]. */

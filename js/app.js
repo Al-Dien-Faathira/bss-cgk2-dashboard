@@ -1,6 +1,6 @@
 // Sign-in, page frame, navigation, session timer and data protection.
 import { app, api, ask, html, $, $$, on, icon, toast, play, dialog, popover, closePopover, clearLayers, applyPrefs, setPref, transition, debounce, whenSignedOut, DEFAULT_PREFS, displayName, day, time, today, stamp, plural, emptyState } from './core.js';
-import { unpack, buildModel } from './model.js';
+import { unpack, buildModel, scoped } from './model.js';
 import { multiSelect, forgetTables } from './table.js';
 import { timeline } from './timeline.js';
 import * as pages from './pages.js';
@@ -199,8 +199,11 @@ function context() {
     <button class="btn link" id="nofilter" ${app.disc.size + app.vendor.size ? '' : html`hidden`}>Clear</button>`;
   $$('[data-global]', filters).forEach(b => {
     b.onclick = () => {
-      const k = b.dataset.global;
-      multiSelect(b, (k === 'disc' ? m.disciplines : m.vendors).map(v => [v, v, m.eq.filter(e => e[k] === v).length]), app[k], set => {
+      const k = b.dataset.global, chosen = app[k], counts = {};
+      // The numbers follow every filter on the page except this one.
+      app[k] = new Set();
+      try { for (const e of (app.listed || scoped)()) counts[e[k]] = (counts[e[k]] || 0) + 1; } finally { app[k] = chosen; }
+      multiSelect(b, (k === 'disc' ? m.disciplines : m.vendors).map(v => [v, v, counts[v] || 0]), chosen, set => {
         app[k] = set;
         b.classList.toggle('on', set.size > 0);
         $('span', b).textContent = label(set, k === 'disc' ? 'Discipline' : 'Vendor');
@@ -262,6 +265,7 @@ function render(keep) {
       el.innerHTML = html`<section class="card">${emptyState('Couldn’t load this page', err.message, html`<button class="btn primary" data-again>Try again</button>`)}</section>`;
       $('[data-again]', el).onclick = () => render();
     };
+    app.listed = null; // a page with its own filters sets this: the items left after them, each with disc and vendor
     try { Promise.resolve(page(el, p)).catch(failed); } catch (err) { failed(err); }
     // The workbook has S-curves per discipline, not per vendor.
     main.classList.toggle('no-vendor', key === 'scurve');

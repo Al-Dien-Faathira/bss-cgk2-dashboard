@@ -168,7 +168,7 @@ tbody > tr > :first-child { position: sticky; left: 0; z-index: 1; background: v
 .eq, .cell { color: var(--link); font-weight: 600; } .eq:hover, .cell:hover { text-decoration: underline; } .cell { color: inherit; } .cell small { color: var(--soft); font-weight: 400; margin-left: .25rem; }
 .matrix :is(th, td), .data thead th, .data .th { white-space: normal; } .matrix thead th, .data .th { line-height: 1.25; } .matrix th:first-child { min-width: 8rem; } .matrix thead th { text-align: left; } .matrix thead .n { text-align: center; } .matrix thead [colspan] { text-align: center; border-left: 1px solid var(--line-2); } .disc .meter { width: 4.5rem; margin-right: .5rem; } .disc b { font-weight: 600; }
 .data tr:hover .meter { background: var(--line-2); }
-.group button span { white-space: normal; flex: none; width: max-content; max-width: 10.5rem; }
+.group button span { white-space: normal; flex: none; width: max-content; max-width: 10.5rem; } .p-daily .group button span { max-width: none; }
 .disc :is(th, td):not(:first-child) { text-align: center; padding-inline: .35rem; } .disc .badge { white-space: normal; text-align: left; max-width: 10rem; }
 .disc .cell { padding: .2rem .25rem; border-radius: 6px; } td .split { display: inline-flex; width: 4.5rem; height: 9px; gap: 1px; margin-right: .5rem; vertical-align: middle; }
 .pager { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; color: var(--soft); font-size: .8125rem; } .pager select { width: auto; } .row-actions { display: flex; gap: .4rem; }
