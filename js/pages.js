@@ -1,6 +1,6 @@
 // Data menus: Summary, Schedule overview, Daily activity, Overall status, Vendor status, S-curve,
 // Equipment and Issue log. Each page is a function that fills the element it receives.
-import { app, api, html, $, $$, on, icon, badge, statusText, statusMark, varianceTag, meter, info, cardRows, emptyState, sidePanel, num, pct, day, dayShort, plural, calm } from './core.js';
+import { app, ask, html, $, $$, on, icon, badge, statusText, statusMark, varianceTag, meter, info, cardRows, emptyState, sidePanel, num, pct, day, dayShort, plural, calm } from './core.js';
 import { LEVELS, levelTotals, totals, statusOf, scoped, isScoped, inScope, laterItems } from './model.js';
 import { table, sourceButton } from './table.js';
 
@@ -196,9 +196,9 @@ export function daily(el) {
     ],
     group: list => ({ start: day(Math.min(...list.map(r => r.c.start ?? Infinity).filter(isFinite))), finish: day(Math.max(...list.map(r => r.c.finish ?? 0))), cat: html`${['Carry-over', 'Planned Today'].map(c => [c, list.filter(r => r.cat === c).length]).filter(x => x[1]).map(([c, n]) => html`<div>${num(n)} ${c.replace('-', ' ').toLowerCase()}</div>`)}<div>${num(list.filter(due).length)} due today</div>`, eod: num(list.filter(r => r.eod).length) + '/' + num(list.length) + ' updated' })
   });
-  api('listSnapshotDates').then(all => {
+  ask('listSnapshotDates').then(list => {
     // One entry per day: a day that was published twice shows its latest version.
-    all.sort((a, b) => b.planDate - a.planDate || b.publishedAt - a.publishedAt);
+    const all = [...list].sort((a, b) => b.planDate - a.planDate || b.publishedAt - a.publishedAt);
     const days = all.filter((s, k) => all.findIndex(x => x.planDate === s.planDate) === k), i = days.findIndex(s => s.planDate === date);
     $$('[data-day]', el).forEach(b => { const s = days[i + +b.dataset.day]; b.disabled = !s; b.dataset.tip = s ? 'Open ' + day(s.planDate) : 'No other data is stored in this direction'; b.onclick = () => app.open(s.id); });
   }).catch(() => $$('[data-day]', el).forEach(b => { b.disabled = true; }));
@@ -341,8 +341,8 @@ export function equipmentPanel(id) {
   const p = sidePanel(e.id, html`<dl class="rows">${[['Description', e.desc], ['Type', e.type], ['Vendor', e.vendor], ['Discipline', e.disc], ['Name in Cx Schedule', e.alias]].filter(x => x[1]).map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>
     <h3>Schedule and progress</h3><ul class="level-list">${LEVELS.map((l, i) => { const c = e.lv[i]; return html`<li class="lv${i + 1}"><b data-tip="${CX_INFO[i]}">${l}</b>${c ? html`<span>${c.start === null ? 'No dates' : day(c.start) + ' to ' + day(c.finish)}</span>${c.now === null ? html`<span class="zero">Not reported</span>` : badge(c.overdue ? 'overdue' : c.now, c.overdue ? statusText(c.now) + ', overdue ' + plural(app.model.date - c.finish, 'day') : '')}${c.remark ? html`<small>${c.remark}</small>` : ''}` : html`<span class="zero">${i === 4 ? 'Tested as an integrated system' : 'No line in the schedule'}</span>`}</li>`; })}</ul>
     <h3>Status history</h3><div id="hist" class="soft">Loading history…</div>`);
-  api('getEquipmentHistory', { id }).then(h => {
-    $('#hist', p).innerHTML = h.length ? html`<ul class="history">${h.reverse().map(x => html`<li><b>${day(x.on)}</b><span>${x.level}: ${statusText(x.from)} to ${statusText(x.to).toLowerCase()}</span></li>`)}</ul>` : html`<p>No status changes recorded since this dashboard went live.</p>`;
+  ask('getEquipmentHistory', { id }).then(h => {
+    $('#hist', p).innerHTML = h.length ? html`<ul class="history">${[...h].reverse().map(x => html`<li><b>${day(x.on)}</b><span>${x.level}: ${statusText(x.from)} to ${statusText(x.to).toLowerCase()}</span></li>`)}</ul>` : html`<p>No status changes recorded since this dashboard went live.</p>`;
   }).catch(err => { if (p.isConnected) $('#hist', p).textContent = err.message; });
 }
 

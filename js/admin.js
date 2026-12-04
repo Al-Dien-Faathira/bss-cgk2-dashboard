@@ -1,5 +1,5 @@
 // Developer pages: data review and publishing, users, activity log, system settings.
-import { app, api, html, $, $$, on, icon, toast, dialog, confirmBox, day, stamp, num, pct, plural, today, emptyState, info, cardRows } from './core.js';
+import { app, api, ask, known, html, $, $$, on, icon, toast, dialog, confirmBox, day, stamp, num, pct, plural, today, emptyState, info, cardRows } from './core.js';
 import { table } from './table.js';
 
 const dl = list => html`<dl class="rows">${list.map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>`;
@@ -10,14 +10,39 @@ const run = async (button, work) => {
   try { await work(); } catch (err) { toast(err.message, 'error'); }
   if (button.isConnected) { button.disabled = false; button.textContent = text; }
 };
-const loading = host => { const el = document.createElement('div'); host.replaceChildren(el); el.innerHTML = '<div class="card skeleton tall"></div>'; return el; };
+/** Sends a change. Remembered answers may be out of date after it. */
+const send = async (action, payload) => { const r = await api(action, payload); app.kept = new Map(); return r; };
+
+const DAY = 864e5, dayStart = d => d * DAY - 7 * 36e5;
+const READS = {
+  data: () => [['getInboxStatus'], ['getDraft'], ['listSnapshots']], users: () => [['listUsers']], system: () => [['getSettings'], ['getAllLinks']],
+  log: () => [['getLogs', { from: dayStart(today() - 6), to: dayStart(today() + 1) - 1 }]]
+};
+/**
+ * Shows the remembered answers at once, asks the server again, and draws the page again only if something changed.
+ * draw(el, answers, again): again() reads fresh data after a change and keeps the old page until it arrives.
+ */
+const page = (key, draw) => async function open(host, changed) {
+  const reads = READS[key](), old = changed === true ? [] : reads.map(x => known(...x)), ready = old.length > 0 && old.every(d => d !== undefined), box = app.kept;
+  const show = list => { const el = document.createElement('div'); el.oninput = () => { el.dataset.used = 1; }; host.replaceChildren(el); draw(el, structuredClone(list), () => open(host, true)); };
+  if (ready) show(old); else if (changed !== true) host.innerHTML = '<div class="card skeleton tall"></div>';
+  let next;
+  try { next = await Promise.all(reads.map(x => ask(x[0], x[1], true))); } catch (err) {
+    if (!ready && changed !== true) throw err;
+    if (app.user) toast(err.message, 'error');
+    return;
+  }
+  // Never replace a page the user has started to fill in, or one that shows newer data already.
+  if (!host.isConnected || box !== app.kept || (ready && (JSON.stringify(next) === JSON.stringify(old) || host.firstChild.dataset.used || $('dialog[open]')))) return;
+  show(next);
+};
+/** Reads the admin pages in the background, so that they open at once. */
+export const warm = () => Promise.allSettled(Object.values(READS).flatMap(list => list()).map(x => ask(...x)));
 
 /* ---------- Data ---------- */
 const HOW = { exact: 'Same ID', renamed: 'Renamed', review: 'Matched by room order', manual: 'Set by developer', removed: 'Not in the register', activity: 'Activity, not equipment' };
 
-export async function dataPage(host) {
-  const el = loading(host), again = () => dataPage(host);
-  const [box, draft, snaps] = await Promise.all([api('getInboxStatus'), api('getDraft'), api('listSnapshots')]);
+export const dataPage = page('data', (el, [box, draft, snaps], again) => {
   const sync = draft?.sample?.sync || app.model?.snap.sync, kind = { progress: 'Progress', activity: 'Daily activity', schedule: 'Schedule' };
   const errors = draft ? draft.issues.filter(i => i.level === 'error').length : 0;
   el.innerHTML = html`<section class="card"><div class="section-head"><h2>Inbox</h2><span class="soft">Last sync ${stamp(box.lastSync)}${box.nextSync ? ', next ' + stamp(box.nextSync) : ''}</span><span class="grow"></span><a class="btn" href="${box.inboxUrl}" target="_blank" rel="noopener noreferrer">${icon('file')}Open Inbox folder</a><button class="btn primary" data-sync>Sync now</button></div>
@@ -40,7 +65,7 @@ export async function dataPage(host) {
   });
 
   const refreshSync = (b, rebuild) => run(b, async () => {
-    const r = await api('sync', { rebuild });
+    const r = await send('sync', { rebuild });
     if (!r.found) toast('No new files in the Inbox'); else toast(r.errors ? plural(r.errors, 'error') + ' found' : 'Ready for review', r.errors ? 'error' : 'success');
     await again();
   });
@@ -49,16 +74,16 @@ export async function dataPage(host) {
   on(el, 'change', '[data-reviewed]', (e, c) => { $('[data-publish]', el).disabled = !c.checked; });
   on(el, 'click', '[data-publish]', async (e, b) => {
     if (!await confirmBox('Publish this data?', `Everyone will see data as of ${day(draft.dataDate)}.`, 'Publish')) return;
-    run(b, async () => { await api('publish', { id: draft.id, reviewed: true }); toast('Data published'); await app.open(); });
+    run(b, async () => { await send('publish', { id: draft.id, reviewed: true }); toast('Data published'); await app.open(); });
   });
   on(el, 'click', '[data-roll]', async (e, b) => {
     if (!await confirmBox('Roll back?', `Everyone will see data as of ${b.dataset.date} again.`, 'Roll back')) return;
-    run(b, async () => { await api('rollback', { id: b.dataset.roll }); toast('Rolled back'); await app.open(); });
+    run(b, async () => { await send('rollback', { id: b.dataset.roll }); toast('Rolled back'); await app.open(); });
   });
   const picked = () => $$('[data-pick]:checked', el).map(x => x.dataset.pick);
   on(el, 'change', '[data-pick]', () => { $('[data-del]', el).disabled = !picked().length; });
   const remove = async p => {
-    const r = await dialog({ title: 'Delete snapshots?', body: html`<p>${p.all ? 'Every snapshot except the current one' : plural(p.ids.length, 'snapshot')} will move to the Drive trash.</p><label class="field">Type DELETE to confirm<input name="confirm" autocomplete="off"></label>`, actions: [['Cancel', ''], ['Delete', 'yes', 'danger']], onSubmit: async d => ({ n: await api('deleteSnapshots', { ...p, confirm: d.confirm }) }) });
+    const r = await dialog({ title: 'Delete snapshots?', body: html`<p>${p.all ? 'Every snapshot except the current one' : plural(p.ids.length, 'snapshot')} will move to the Drive trash.</p><label class="field">Type DELETE to confirm<input name="confirm" autocomplete="off"></label>`, actions: [['Cancel', ''], ['Delete', 'yes', 'danger']], onSubmit: async d => ({ n: await send('deleteSnapshots', { ...p, confirm: d.confirm }) }) });
     if (r) { toast(plural(r.n, 'snapshot') + ' deleted'); again(); }
   };
   on(el, 'click', '[data-del]', () => remove({ ids: picked() }));
@@ -71,65 +96,63 @@ export async function dataPage(host) {
       onSubmit: async d => {
         const eq = d.equipment.trim();
         if (d.action === 'save' && eq && app.model && !app.model.byId.has(eq)) throw new Error('That ID is not in the Equipment Register.');
-        await api('saveIdMap', { schedule: id, equipment: d.action === 'auto' ? null : eq });
+        await send('saveIdMap', { schedule: id, equipment: d.action === 'auto' ? null : eq });
         return d;
       }
     });
     if (r) toast('Saved. Select Apply corrections to use it.');
   });
-}
+});
 
 /* ---------- Users ---------- */
 const showPassword = r => dialog({ title: 'Temporary password', body: html`<p>Give this password to <b>${r.username}</b>. It is shown only once and must be changed at first sign-in.</p><p class="secret can-copy">${r.temporaryPassword}</p>`, actions: [['Done', 'ok', 'primary']] });
 const own = html`<label class="field">Your own password<input name="password" type="password" autocomplete="current-password"></label>`;
 const roles = now => html`<label class="field">Role<select name="role"><option value="viewer" ${now === 'viewer' ? html`selected` : ''}>Viewer</option><option value="developer" ${now === 'developer' ? html`selected` : ''}>Developer</option></select></label>`;
 
-export async function usersPage(host) {
-  const el = loading(host), users = await api('listUsers'), again = () => usersPage(host);
+export const usersPage = page('users', (el, [users], again) => {
   el.innerHTML = html`<section class="card"><div class="section-head"><h2>${plural(users.length, 'user')}</h2><span class="grow"></span><button class="btn primary" data-new>${icon('plus')}Create user</button></div>
     <div class="table-wrap"><table><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Status</th><th>Last sign-in</th><th>Created</th><th>Actions</th></tr></thead><tbody>${users.map(u => { const self = u.id === app.user.id; return html`<tr><th scope="row">${u.name}</th><td>${u.username}</td><td>${u.role === 'developer' ? 'Developer' : 'Viewer'}</td><td>${!u.active ? 'Deactivated' : u.locked ? 'Locked' : u.mustChange ? 'Waiting for first password change' : 'Active'}</td><td>${stamp(u.lastLogin)}</td><td>${stamp(u.created)}</td>
       <td class="row-actions"><button class="btn" data-op="edit" data-id="${u.id}">Edit</button>${u.locked ? html`<button class="btn" data-op="unlock" data-id="${u.id}">Unlock</button>` : ''}${self ? '' : html`<button class="btn" data-op="reset" data-id="${u.id}">Reset password</button><button class="btn" data-op="${u.active ? 'deactivate' : 'activate'}" data-id="${u.id}">${u.active ? 'Deactivate' : 'Activate'}</button><button class="btn danger" data-op="delete" data-id="${u.id}">Delete</button>`}</td></tr>`; })}</tbody></table></div></section>`;
   cardRows(el);
   on(el, 'click', '[data-new]', async () => {
-    const r = await dialog({ title: 'Create user', body: html`<label class="field">Full name<input name="name" autocomplete="off"></label><label class="field">Username<input name="username" autocomplete="off"></label>${roles('viewer')}<div data-dev hidden>${own}</div>`, actions: [['Cancel', ''], ['Create user', 'yes', 'primary']], onSubmit: d => api('createUser', d) });
+    const r = await dialog({ title: 'Create user', body: html`<label class="field">Full name<input name="name" autocomplete="off"></label><label class="field">Username<input name="username" autocomplete="off"></label>${roles('viewer')}<div data-dev hidden>${own}</div>`, actions: [['Cancel', ''], ['Create user', 'yes', 'primary']], onSubmit: d => send('createUser', d) });
     if (r) { await showPassword(r); again(); }
   });
   on(el, 'click', '[data-op]', async (e, b) => {
-    const u = users.find(x => x.id === b.dataset.id), op = b.dataset.op, send = d => api('changeUser', { ...d, id: u.id, op }), sure = op === 'delete' || u.role === 'developer';
-    if (op === 'unlock' || (op === 'activate' && !sure)) { run(b, async () => { await send({}); toast('User updated'); again(); }); return; }
+    const u = users.find(x => x.id === b.dataset.id), op = b.dataset.op, change = d => send('changeUser', { ...d, id: u.id, op }), sure = op === 'delete' || u.role === 'developer';
+    if (op === 'unlock' || (op === 'activate' && !sure)) { run(b, async () => { await change({}); toast('User updated'); await again(); }); return; }
     const text = { edit: ['Edit user', 'Save'], activate: ['Activate this user?', 'Activate'], deactivate: ['Deactivate this user?', 'Deactivate'], reset: ['Reset this password?', 'Reset password'], delete: ['Delete this user?', 'Delete'] }[op];
     const why = { activate: `${u.name} will be able to sign in again.`, deactivate: `${u.name} will be signed out and can’t sign in again until you activate the account.`, reset: `${u.name} will be signed out and needs the new temporary password.`, delete: `The account of ${u.name} will be removed. This can’t be undone.` }[op];
     const self = u.id === app.user.id;
     const r = await dialog({
       title: text[0], body: op === 'edit' ? html`<label class="field">Full name<input name="name" value="${u.name}"></label>${self ? html`<input type="hidden" name="role" value="${u.role}">` : html`${roles(u.role)}<div data-dev ${u.role === 'developer' ? '' : html`hidden`}>${own}</div>`}` : html`<p>${why}</p>${sure ? own : ''}`,
-      actions: [['Cancel', ''], [text[1], 'yes', op === 'delete' ? 'danger' : 'primary']], onSubmit: send
+      actions: [['Cancel', ''], [text[1], 'yes', op === 'delete' ? 'danger' : 'primary']], onSubmit: change
     });
     if (!r) return;
     if (r.temporaryPassword) await showPassword(r); else toast('User updated');
     again();
   });
-}
+});
 // Choosing the developer role, or changing a role, needs the password of the signed-in developer.
 document.addEventListener('change', e => { if (e.target.name === 'role') { const box = e.target.closest('form')?.querySelector('[data-dev]'); if (box) box.hidden = false; } });
 
 /* ---------- Activity log ---------- */
-export async function logPage(host) {
-  const el = loading(host), iso = d => new Date(d * 864e5).toISOString().slice(0, 10), now = today();
+export const logPage = page('log', (el, [first]) => {
+  const iso = d => new Date(d * DAY).toISOString().slice(0, 10), now = today();
   const ms = v => Date.parse(v + 'T00:00:00+07:00');
   el.innerHTML = html`<section class="card"><div class="toolbar"><label class="field-inline">From <input type="date" name="from" value="${iso(now - 6)}"></label><label class="field-inline">To <input type="date" name="to" value="${iso(now)}"></label></div><div id="log"></div></section>`;
-  const load = async () => {
-    const from = $('[name=from]', el).value, to = $('[name=to]', el).value;
-    if (!from || !to) return;
-    const rows = await api('getLogs', { from: ms(from), to: ms(to) + 864e5 - 1 });
+  const draw = rows => {
     table($('#log', el), {
       id: 'log', rows: () => rows, unit: 'entries', label: 'Activity log', search: r => r.join(' '), emptyTitle: 'No activity in these dates', emptyText: 'Choose other dates.',
       columns: [{ k: 't', label: 'Time (WIB)', get: r => r[0], cell: r => stamp(r[0]), filter: false }, ...['User', 'Role', 'Action', 'Detail', 'Location', 'Device'].map((l, i) => ({ k: l, label: l, get: r => r[i + 1], filter: l !== 'Detail' }))]
     });
   };
-  const safe = () => load().catch(err => toast(err.message, 'error'));
-  on(el, 'change', 'input[type=date]', safe);
-  await load();
-}
+  on(el, 'change', 'input[type=date]', () => {
+    const from = $('[name=from]', el).value, to = $('[name=to]', el).value;
+    if (from && to) api('getLogs', { from: ms(from), to: ms(to) + DAY - 1 }).then(draw).catch(err => toast(err.message, 'error'));
+  });
+  draw(first);
+});
 
 /* ---------- System settings ---------- */
 const FIELDS = {
@@ -141,9 +164,7 @@ const FIELDS = {
   Protection: [['anti_copy', 'Block copying', 'bool'], ['block_print', 'Block printing', 'bool']]
 };
 
-export async function systemPage(host) {
-  const el = loading(host);
-  let [s, links] = await Promise.all([api('getSettings'), api('getAllLinks')]);
+export const systemPage = page('system', (el, [s, links]) => {
   const input = ([k, label, type, hint]) => {
     const v = s[k];
     if (type === 'bool') return html`<div class="set"><b class="label">${label}${hint ? info(hint) : ''}</b><button type="button" class="switch" role="switch" aria-checked="${!!v}" aria-label="${label}" data-key="${k}"><i></i></button></div>`;
@@ -161,7 +182,7 @@ export async function systemPage(host) {
     for (const k in next) if (next[k] !== s[k]) changed[k] = next[k];
     if (!Object.keys(changed).length) return toast('Nothing to save');
     run(e.submitter, async () => {
-      s = await api('saveSettings', { settings: changed });
+      s = await send('saveSettings', { settings: changed });
       for (const k in app.settings) app.settings[k] = s[k];
       toast('System settings saved');
     });
@@ -170,6 +191,6 @@ export async function systemPage(host) {
   on(el, 'input', '[data-f]', (e, t) => { links[t.closest('[data-i]').dataset.i][t.dataset.f] = t.value; });
   on(el, 'click', '[data-remove]', (e, t) => { links.splice(t.closest('[data-i]').dataset.i, 1); draw(); });
   on(el, 'click', '[data-add]', () => { links.push({ name: '', url: '', description: '', active: true }); draw(); $('#links .link-row:last-child input').focus(); });
-  on(el, 'click', '[data-save-links]', (e, b) => run(b, async () => { links = await api('saveLinks', { links }); draw(); app.drawLinks(); toast('Project links saved'); }));
+  on(el, 'click', '[data-save-links]', (e, b) => run(b, async () => { links = await send('saveLinks', { links }); draw(); app.drawLinks(); toast('Project links saved'); }));
   draw();
-}
+});

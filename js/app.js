@@ -1,5 +1,5 @@
 // Sign-in, page frame, navigation, session timer and data protection.
-import { app, api, html, $, $$, on, icon, toast, play, dialog, popover, closePopover, clearLayers, applyPrefs, setPref, transition, debounce, whenSignedOut, DEFAULT_PREFS, displayName, day, time, today, stamp, plural, emptyState } from './core.js';
+import { app, api, ask, html, $, $$, on, icon, toast, play, dialog, popover, closePopover, clearLayers, applyPrefs, setPref, transition, debounce, whenSignedOut, DEFAULT_PREFS, displayName, day, time, today, stamp, plural, emptyState } from './core.js';
 import { unpack, buildModel } from './model.js';
 import { multiSelect, forgetTables } from './table.js';
 import { timeline } from './timeline.js';
@@ -79,7 +79,7 @@ async function start(r) {
 async function signOut(message = '', tell = true, idle = false) {
   clearInterval(idleTimer);
   if (tell && app.token) await api('logout', { idle }).catch(() => {});
-  app.user = null; app.token = ''; app.model = null; app.meta = null;
+  app.user = null; app.token = ''; app.model = null; app.meta = null; app.kept = new Map();
   app.disc = new Set(); app.vendor = new Set();
   shownKey = '';
   clearLayers(); forgetTables();
@@ -89,11 +89,15 @@ async function signOut(message = '', tell = true, idle = false) {
 whenSignedOut(message => { if (app.user) signOut(message, false); });
 
 /* ---------- Data ---------- */
+let early = null; // data request sent at a page refresh, while the session is still being checked
 async function load(id) {
   const main = $('#page');
   main.innerHTML = html`<div class="cards three" role="status" aria-label="Loading data">${[1, 2, 3].map(() => html`<div class="card skeleton"></div>`)}</div><div class="card skeleton tall"></div>`;
   try {
-    const d = await api('getData', id ? { id } : {});
+    const first = !id && early;
+    early = null;
+    app.kept = new Map();
+    const d = (first && await first) || await api('getData', id ? { id } : {});
     if (d.empty) { app.model = null; app.meta = null; } else {
       app.model = buildModel(await unpack(d.gz));
       const { gz, ...meta } = d;
@@ -102,6 +106,9 @@ async function load(id) {
       for (const [set, known] of [[app.disc, app.model.disciplines], [app.vendor, app.model.vendors]]) for (const v of set) if (!known.includes(v)) set.delete(v);
     }
     context(); banners(); render();
+    // Prepare the slow parts now, so that every menu opens at once.
+    ask('listSnapshotDates').catch(() => {});
+    if (app.user.role === 'developer') import('./admin.js').then(a => a.warm()).catch(() => {});
   } catch (err) {
     if (!app.user) return;
     main.innerHTML = emptyState('Couldn’t load data', err.message, html`<button class="btn primary" id="retry">Try again</button>`);
@@ -205,7 +212,7 @@ function context() {
   $('#asof').onclick = async e => {
     const b = e.currentTarget;
     try {
-      const list = await api('listSnapshotDates');
+      const list = await ask('listSnapshotDates');
       const p = popover(b, html`<p class="pop-title">View data as of</p>${list.map(s => html`<button data-id="${s.id}" aria-current="${s.id === app.meta.id}">${day(s.dataDate)}<small>${s.live ? 'Latest' : 'Published ' + stamp(s.publishedAt)}</small></button>`)}`);
       if (p) on(p, 'click', '[data-id]', (ev, x) => { closePopover(); if (x.dataset.id !== app.meta.id) load(x.dataset.id); });
     } catch (err) { toast(err.message, 'error'); }
@@ -370,8 +377,10 @@ async function tour() {
 /* ---------- Start ---------- */
 app.prefs = { ...DEFAULT_PREFS, theme: document.documentElement.dataset.theme };
 applyPrefs();
+if (app.token) early = api('getData').catch(() => null);
 if (app.token) api('resume').then(start).catch(err => {
   if (app.user) return console.error(err);
+  early = null;
   if (err.code === 'NETWORK') return loginPage(err.message);
   app.token = '';
   sessionStorage.removeItem('bss-token');

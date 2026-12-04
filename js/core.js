@@ -13,7 +13,7 @@ export const on = (root, type, sel, fn) => root.addEventListener(type, e => { co
 export const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
 /* ---------- App state ---------- */
-export const app = { token: sessionStorage.getItem('bss-token') || '', user: null, settings: {}, prefs: {}, model: null, meta: null, disc: new Set(), vendor: new Set() };
+export const app = { token: sessionStorage.getItem('bss-token') || '', user: null, settings: {}, prefs: {}, model: null, meta: null, disc: new Set(), vendor: new Set(), kept: new Map() };
 
 export const DEFAULT_PREFS = { theme: 'dark', textSize: 16, density: 'comfortable', reduceMotion: false, contrast: false, collapsed: false, sound: true, volume: 30, tooltips: true, landing: 'summary', rows: 50, rememberPage: false, lastPage: '', discipline: '', vendor: '', tourDone: false };
 
@@ -67,6 +67,18 @@ export async function api(action, payload = {}) {
   if (out.code === 'AUTH') onSignedOut(out.error);
   throw new ApiError(out.error, out.code);
 }
+
+/**
+ * Reads something once and remembers the answer, because every request takes a few seconds.
+ * again: ask the server anyway. Emptying app.kept (after a change, or at sign-out) forgets all answers.
+ */
+export function ask(action, payload = {}, again) {
+  const key = action + JSON.stringify(payload), x = app.kept.get(key) || {};
+  app.kept.set(key, x);
+  if (x.data !== undefined && !again) return Promise.resolve(x.data);
+  return x.busy ||= api(action, payload).then(d => x.data = d).finally(() => { x.busy = null; });
+}
+export const known = (action, payload = {}) => app.kept.get(action + JSON.stringify(payload))?.data;
 
 /* ---------- Formatting. Dates are day numbers since 1970-01-01. ---------- */
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
