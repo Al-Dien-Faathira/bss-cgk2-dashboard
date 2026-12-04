@@ -30,10 +30,10 @@ function levelNumbers(i) {
 }
 
 /* ---------- Summary ---------- */
-/** Date in the file name of the Daily Cx Work Summary (YYYYMMDD), as "04 Dec". Without one: the data date. */
-function fileDay() {
+/** Date in the file name of the Daily Cx Work Summary (YYYYMMDD). Without one: the data date. */
+function fileDate() {
   const d = app.meta.sources.find(s => s.type === 'progress')?.name.match(/(20\d\d)(0[1-9]|1[0-2])([0-2]\d|3[01])/);
-  return dayShort(d ? Date.UTC(d[1], d[2] - 1, d[3]) / 864e5 : app.model.date).replace('-', ' ');
+  return d ? Date.UTC(d[1], d[2] - 1, d[3]) / 864e5 : app.model.date;
 }
 export function summary(el) {
   const list = scoped(), date = app.model.date;
@@ -46,15 +46,15 @@ export function summary(el) {
   const was = i => { const r = before?.rows.find(r => String(r[0]).startsWith(LEVELS[i])); return r ? r[before.head.findIndex(h => /^variance/i.test(h))] : null; };
   const changes = [];
   moves.forEach((m, i) => {
-    if (m.done) changes.push(html`<button data-go="${i}" data-s="2"><b>+${num(m.done)}</b> completed at ${LEVELS[i]}</button>`);
-    if (m.begun) changes.push(html`<button data-go="${i}" data-s="1"><b>+${num(m.begun)}</b> started at ${LEVELS[i]}</button>`);
+    if (m.done) changes.push(html`<button data-new="${i}-2"><b>+${num(m.done)}</b> completed at ${LEVELS[i]}</button>`);
+    if (m.begun) changes.push(html`<button data-new="${i}-1"><b>+${num(m.begun)}</b> started at ${LEVELS[i]}</button>`);
     const w = was(i), d = w === null || isScoped() ? 0 : lv[i].variance - w;
     if (Math.abs(d) >= .05) changes.push(html`<a href="#/scurve"><b>${d > 0 ? '+' : '−'}${Math.abs(d).toFixed(1)} pts</b> ${LEVELS[i]} variance</a>`);
   });
 
   el.innerHTML = html`
     <section class="hero"><div class="section-head"><h2>Cx progress</h2>${info(EV)}</div>
-      <div class="changes"><h3>Changes since ${fileDay()}</h3>${changes.length ? changes : html`<span>No status changes reported</span>`}</div>
+      <div class="changes"><h3>Changes since ${dayShort(fileDate()).replace('-', ' ')}</h3>${changes.length ? changes : html`<span>No status changes reported</span>`}</div>
       <div class="cards three">${lv.map((t, i) => html`<article class="card level lv${i + 1}">
         <header><h3>${LEVELS[i]}</h3><p>${app.model.levels[i].name}</p></header>
         <div class="figure"><strong data-count="${t.actual * 100}">${pct(t.actual)}</strong><span>actual</span></div>
@@ -75,6 +75,7 @@ export function summary(el) {
   const sheet = i => { $('#sheet', el).innerHTML = sheetTable(app.model.snap.summary[i]); cardRows($('#sheet', el)); $$('[data-tab]', el).forEach(b => b.setAttribute('aria-selected', b.dataset.tab === String(i))); };
   if (app.model.snap.summary.length) sheet(0);
   on(el, 'click', '[data-tab]', (e, t) => sheet(+t.dataset.tab));
+  on(el, 'click', '[data-new]', (e, t) => app.go('equipment', { filters: {}, updates: t.dataset.new }));
   on(el, 'click', '[data-go]', (e, t) => toEquipment({ [levelKey(+t.dataset.go)]: [+t.dataset.s], ...(t.dataset.v ? { vendor: [t.dataset.v] } : {}) }));
   on(el, 'click', '[data-vendor]', (e, t) => toEquipment({ vendor: [t.dataset.vendor] }));
   countUp(el);
@@ -344,15 +345,31 @@ function curve(host, pts, date, hidden) {
 }
 
 /* ---------- Equipment ---------- */
+let updates = ''; // which new data is shown: '' none, 'all', or level-status such as '0-2'. Stays while the filters change
 export function equipment(el, params) {
-  el.innerHTML = html`<div id="totals" class="cards three"></div><section class="card" id="t"></section>`;
-  const t = table($('#t', el), {
-    id: 'equipment', headerFilters: true, rows: scoped, unit: 'equipment', source: 'progress', label: 'Equipment', filters: params?.filters, query: params?.query, search: e => [e.id, e.alias, e.desc, e.type, e.vendor].join(' '), placeholder: 'Search ID, description or vendor',
+  if (params?.filters) updates = params.updates || '';
+  el.innerHTML = html`<section class="card updates" role="group" aria-label="New data"></section><div id="totals" class="cards three"></div><section class="card" id="t"></section>`;
+  /** Level-status of every status that changed in the latest Daily Cx Work Summary. */
+  const news = e => [0, 1, 2].filter(i => e.lv[i] && e.lv[i].now !== e.lv[i].before).map(i => i + '-' + e.lv[i].now);
+  const isNew = (e, i) => updates && e.lv[i].now !== e.lv[i].before;
+  let t = null;
+  /** The numbers follow every other filter of the table. */
+  const drawUpdates = () => {
+    const list = t.matches('', scoped()).map(news).filter(x => x.length), count = {};
+    for (const k of list.flat()) count[k] = (count[k] || 0) + 1;
+    if (updates && updates !== 'all') count[updates] ||= 0;
+    const button = (k, n, text, level = '') => html`<button class="btn ${level}" data-new="${k}" aria-pressed="${updates === k}">${level ? html`<i class="sw"></i>` : ''}<b>${n}</b>${text}</button>`;
+    $('.updates', el).innerHTML = html`<h2>New data as of ${day(fileDate())}</h2>${list.length || updates ? html`${button('all', num(list.length), 'equipment updated')}${Object.keys(count).sort().map(k => { const [i, s] = k.split('-'); return button(k, '+' + num(count[k]), `${LEVELS[i]} ${statusText(s).toLowerCase()}`, 'lv' + (+i + 1)); })}${updates ? html`<button class="btn link" data-new="">Show all equipment</button>` : ''}` : html`<span class="soft">No status changes reported</span>`}`;
+  };
+  t = table($('#t', el), {
+    id: 'equipment', headerFilters: true, rows: () => updates ? scoped().filter(e => updates === 'all' ? news(e).length : news(e).includes(updates)) : scoped(), unit: 'equipment', source: 'progress', label: 'Equipment', filters: params?.filters, query: params?.query, search: e => [e.id, e.alias, e.desc, e.type, e.vendor].join(' '), placeholder: 'Search ID, description or vendor',
     columns: [{ k: 'id', label: 'Equipment ID', get: e => e.id, cell: eqLink }, { k: 'desc', label: 'Description', get: e => e.desc }, { k: 'type', label: 'Type', get: e => e.type }, { k: 'vendor', label: 'Vendor', get: e => e.vendor }, { k: 'disc', label: 'Discipline', get: e => e.disc },
-      ...[0, 1, 2].map(i => ({ k: levelKey(i), label: LEVELS[i] + ' Status', get: e => e.lv[i]?.now, text: statusText, cell: e => e.lv[i] ? badge(e.lv[i].now) : '' }))],
-    onRows: rows => { $('#totals', el).innerHTML = html`${[0, 1, 2].map(i => { const t = totals(i, rows); return html`<section class="card level lv${i + 1}"><header><h3>${LEVELS[i]}</h3><p>${app.model.levels[i].name}</p></header>${stack(t, i, LEVELS[i], '', 'pct')}${countList(t, i)}</section>`; })}`; }
+      ...[0, 1, 2].map(i => ({ k: levelKey(i), label: LEVELS[i] + ' Status', get: e => e.lv[i]?.now, text: statusText, cell: e => e.lv[i] ? html`${badge(e.lv[i].now)}${isNew(e, i) ? under('was ' + statusText(e.lv[i].before).toLowerCase()) : ''}` : '' }))],
+    onRows: rows => { if (t) drawUpdates(); $('#totals', el).innerHTML = html`${[0, 1, 2].map(i => { const t = totals(i, rows); return html`<section class="card level lv${i + 1}"><header><h3>${LEVELS[i]}</h3><p>${app.model.levels[i].name}</p></header>${stack(t, i, LEVELS[i], '', 'pct')}${countList(t, i)}</section>`; })}`; }
   });
+  drawUpdates();
   on(el, 'click', '[data-go]', (e, b) => t.set(levelKey(+b.dataset.go), [+b.dataset.s]));
+  on(el, 'click', '[data-new]', (e, b) => { updates = updates === b.dataset.new ? '' : b.dataset.new; t.refresh(); });
   app.listed = () => t.matches();
 }
 
