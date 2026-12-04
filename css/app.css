@@ -115,8 +115,12 @@ kbd { font: inherit; font-size: .75rem; border: 1px solid var(--line-2); border-
 .place { display: grid; font-size: .75rem; line-height: 1.4; color: var(--soft); text-align: right; white-space: nowrap; } .place span { display: inline-flex; gap: .3rem; justify-content: flex-end; align-items: center; } #clock { color: var(--ink); }
 /* The menu keeps the purple of the dark theme in both themes. */
 .menu, .bottom { --card: #1C1740; --raised: #262052; --line: #2E2760; --line-2: #4A4290; --ink: #FFFFFF; --soft: #B9B3D9; --link: #C9ACF7; } :root[data-contrast=high] :is(.menu, .bottom) { --soft: #E4E0FA; } :root[data-theme=light] :is(.menu, .bottom) :focus-visible { outline-color: var(--lavender); }
-.menu { grid-area: 1 / 1 / 3; position: sticky; top: 0; height: 100vh; height: 100dvh; overflow: auto; display: flex; flex-direction: column; font-size: 1rem; padding: .9rem .6rem; border-right: 1px solid var(--line); background: var(--card); }
+.menu { grid-area: 1 / 1 / 3; position: sticky; top: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; font-size: 1rem; padding: .9rem .6rem; border-right: 1px solid var(--line); background: var(--card); }
 .version { margin: auto 0 0; padding-top: 1rem; text-align: center; color: var(--soft); font-size: .75rem; }
+/* Only the list scrolls. Its scroll line has a fixed place in the side padding, so the menu never changes size. */
+.menu > .menu-list { flex: 1; min-height: 0; overflow: hidden scroll; overscroll-behavior: contain; margin: -.25rem -.6rem 0; padding: .25rem calc(.6rem - 5px) .25rem .6rem; }
+.menu-list::-webkit-scrollbar { width: 5px; } .menu-list::-webkit-scrollbar-track { background: none; } .menu-list::-webkit-scrollbar-thumb { background: var(--lavender); border-radius: 3px; }
+@supports not selector(::-webkit-scrollbar) { .menu-list { scrollbar-width: thin; scrollbar-color: var(--lavender) transparent; } }
 .menu > * { flex: none; } .menu :is(a, .nav-group > button) { position: relative; display: flex; align-items: center; gap: .7rem; width: 100%; min-height: 2.5rem; padding: 0 .8rem; border-radius: var(--r-s); color: var(--soft); font-weight: 600; text-decoration: none; white-space: nowrap; }
 .menu :is(a, button):hover { color: var(--ink); background: var(--raised); } .menu a[aria-current] { color: #120E28; }
 .menu a[aria-current]::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--honey); } .menu a > * { position: relative; } .menu a[aria-disabled] { opacity: .55; } .menu a[aria-disabled]:hover { background: none; }

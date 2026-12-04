@@ -1,5 +1,5 @@
 // Sign-in, page frame, navigation, session timer and data protection.
-import { app, api, ask, html, $, $$, on, icon, toast, play, dialog, popover, closePopover, clearLayers, applyPrefs, setPref, transition, debounce, whenSignedOut, DEFAULT_PREFS, displayName, day, time, today, stamp, plural, emptyState } from './core.js';
+import { app, api, ask, html, $, $$, on, icon, toast, play, dialog, popover, closePopover, clearLayers, applyPrefs, setPref, transition, debounce, whenSignedOut, DEFAULT_PREFS, displayName, calm, day, time, today, stamp, plural, emptyState } from './core.js';
 import { unpack, buildModel, scoped } from './model.js';
 import { multiSelect, forgetTables } from './table.js';
 import { timeline } from './timeline.js';
@@ -180,7 +180,7 @@ function shell() {
       <button class="btn icon" id="theme"></button><button class="btn icon" id="sound"></button>
       <button class="btn" id="profile" aria-expanded="false" data-tip="Your account">${icon('user')}<span></span></button>
       <button class="btn icon" id="signout" aria-label="Sign out" data-tip="Sign out">${icon('out')}</button></header>
-    <nav class="menu" aria-label="Main menu">${brand()}${menu()}<p class="version">${VERSION}</p></nav>
+    <nav class="menu" aria-label="Main menu">${brand()}<div class="menu-list">${menu()}</div><p class="version">${VERSION}</p></nav>
     <div class="body"><div class="context"></div><div class="banners"></div><main id="page" tabindex="-1"></main>
       <footer><p class="made"><span>Developed by</span><b>Dhiyaa Al Dien Faathira</b><span>Commtech Asia</span></p><span>${CONFIDENTIAL}</span></footer></div>
     <nav class="bottom" aria-label="Quick menu">${[['summary', 'Summary'], ['schedule/overview', 'Schedule'], ['daily', 'Daily'], ['equipment', 'Equipment']].map(([k, t]) => html`<a href="#/${k}" data-page="${k}">${icon(PAGES[k][1])}<span>${t}</span></a>`)}<button id="more">${icon('menu')}<span>More</span></button></nav></div>`;
@@ -194,7 +194,11 @@ function shell() {
     const box = popover(e.currentTarget, html`<div class="who"><b>${displayName()}</b><span>${app.user.role === 'developer' ? 'Developer' : 'Viewer'}</span></div><button data-do="settings">${icon('settings')}Settings</button><button data-do="password">${icon('admin')}Change password</button><button data-do="tour">${icon('info')}Product tour</button>`, 'end');
     if (box) on(box, 'click', '[data-do]', (ev, b) => { closePopover(); ({ settings: () => app.go('settings'), password: () => changePassword(), tour })[b.dataset.do](); });
   };
-  on($('.menu'), 'click', '.nav-group > button', (e, b) => { b.setAttribute('aria-expanded', b.parentNode.classList.toggle('open')); });
+  on($('.menu'), 'click', '.nav-group > button', (e, b) => {
+    const open = b.parentNode.classList.toggle('open');
+    b.setAttribute('aria-expanded', open);
+    if (open) setTimeout(() => b.parentNode.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' }), 210); // after the submenu has unfolded
+  });
   on($('.menu'), 'click', 'a', () => $('.shell').classList.remove('nav-open'));
   searchBox();
   app.drawLinks();
