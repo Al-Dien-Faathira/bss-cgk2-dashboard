@@ -26,7 +26,7 @@ app.landingPages = () => Object.keys(PAGES).filter(k => !k.startsWith('admin/'))
 
 /* ---------- Sign in ---------- */
 function loginPage(message = '') {
-  document.title = 'Building Simulation System (BSS) — GAIA1 CGK2 Data Center Project Dashboard';
+  document.title = 'GAIA CGK2 Data Center';
   $('#app').innerHTML = html`<main class="login"><form class="login-card">${logos()}
     <h1>GAIA1 CGK2</h1><p class="soft"><b>Building Simulation System</b><br>Data Center Project Dashboard</p>
     ${message ? html`<p class="notice" role="status">${message}</p>` : ''}
@@ -131,7 +131,7 @@ app.drawLinks = async () => {
   if (box) box.innerHTML = html`${list.map(l => l.url ? html`<a href="${l.url}" target="_blank" rel="noopener noreferrer" data-tip="${l.name}: open in a new tab">${icon('links')}<span>${l.name}</span></a>` : html`<a aria-disabled="true" data-tip="${l.name}: link not added yet">${icon('links')}<span>${l.name}</span></a>`)}`;
 };
 
-const brand = () => html`<div class="brand"><img class="app-logo" src="assets/icon.svg" alt="GAIA1 CGK2">${logos()}</div>`;
+const brand = () => html`<div class="brand"><img class="app-logo" src="assets/icon.svg" alt=""><span class="app-text"><b>GAIA1 CGK2</b>Data Center Project</span>${logos()}</div>`;
 function shell() {
   $('#app').innerHTML = html`<div class="shell ${app.prefs.collapsed ? 'collapsed' : ''}">
     <header class="top"><button class="btn icon" id="collapse" aria-label="Collapse or expand the menu" data-tip="Collapse or expand the menu">${icon('menu')}</button>${brand()}
