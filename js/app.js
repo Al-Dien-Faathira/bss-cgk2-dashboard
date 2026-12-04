@@ -25,10 +25,38 @@ const logos = () => html`<span class="logos"><img class="de" src="assets/logo-de
 app.landingPages = () => Object.keys(PAGES).filter(k => !k.startsWith('admin/')).map(k => [k, (k.startsWith('schedule/') ? 'Cx schedule: ' : '') + PAGES[k][0]]);
 
 /* ---------- Sign in ---------- */
+/** Text that appears letter by letter. */
+const letters = text => [...text].map((c, i) => html`<span aria-hidden="true" style="--i:${i}">${c}</span>`);
+
+/** Loading screen between the sign-in button and the dashboard. */
+let splash = null;
+function openSplash() {
+  splash = document.createElement('div');
+  splash.className = 'login splash';
+  splash.innerHTML = html`<div class="load-bars" aria-hidden="true">${[1, 2, 3, 4, 5].map(i => html`<i class="lv${i}"></i>`)}</div><p role="status">Signing in…</p>`;
+  document.body.append(splash);
+  $('#app').inert = true;
+}
+function greet() {
+  if (!splash) return;
+  splash.greeted = Date.now();
+  $('p', splash).innerHTML = html`<span>Welcome, <b>${displayName()}</b></span>`;
+}
+async function closeSplash() {
+  const s = splash;
+  if (!s) return;
+  // The greeting stays long enough to read, also when the data is ready at once.
+  if (s.greeted) await new Promise(done => setTimeout(done, s.greeted + 1400 - Date.now()));
+  splash = null;
+  $('#app').inert = false;
+  s.classList.add('leave');
+  setTimeout(() => s.remove(), 350);
+}
+
 function loginPage(message = '') {
   document.title = 'GAIA1 CGK2 Data Center';
   $('#app').innerHTML = html`<main class="login"><form class="login-card">${logos()}
-    <h1>GAIA1 CGK2</h1><p class="soft"><b>Building Simulation System</b><br>Data Center Project Dashboard</p>
+    <h1 class="letters" aria-label="GAIA1 CGK2">${letters('GAIA1 CGK2')}</h1><p class="soft"><b>Building Simulation System</b><br>Data Center Project Dashboard</p>
     ${message ? html`<p class="notice" role="status">${message}</p>` : ''}
     <label class="field">Username<input name="username" autocomplete="username" autocapitalize="none"></label>
     <label class="field">Password<input name="password" type="password" autocomplete="current-password"></label>
@@ -40,7 +68,8 @@ function loginPage(message = '') {
   form.onsubmit = async e => {
     e.preventDefault();
     if (!form.username.value.trim() || !form.password.value) { error.textContent = 'Enter your username and password.'; return; }
-    button.disabled = true; button.textContent = 'Signing in…'; error.textContent = '';
+    button.disabled = true; error.textContent = '';
+    openSplash();
     try {
       const r = await api('login', { username: form.username.value.trim(), password: form.password.value });
       app.token = r.token;
@@ -48,7 +77,7 @@ function loginPage(message = '') {
       play('success');
       early = r.data ? Promise.resolve(r.data) : null;
       await start(r);
-    } catch (err) { error.textContent = err.message; play('error'); button.disabled = false; button.textContent = 'Sign in'; form.password.select(); }
+    } catch (err) { closeSplash(); error.textContent = err.message; play('error'); button.disabled = false; form.password.select(); }
   };
 }
 
@@ -70,10 +99,13 @@ async function start(r) {
   app.prefs = { ...DEFAULT_PREFS, ...r.preferences };
   app.disc = new Set(app.prefs.discipline ? [app.prefs.discipline] : []);
   app.vendor = new Set(app.prefs.vendor ? [app.prefs.vendor] : []);
-  if (app.user.mustChangePassword && !await changePassword(true)) return;
+  if (app.user.mustChangePassword) { closeSplash(); if (!await changePassword(true)) return; }
+  greet();
   applyPrefs(); protect(); shell(); watchIdle();
   if (!allowed(location.hash.slice(2).split('?')[0])) history.replaceState(null, '', '#/' + (app.prefs.rememberPage && allowed(app.prefs.lastPage) ? app.prefs.lastPage : allowed(app.prefs.landing) ? app.prefs.landing : 'summary'));
   await load();
+  await closeSplash();
+  if (!app.user) return;
   if (!app.prefs.tourDone && app.model) tour();
 }
 
@@ -273,7 +305,8 @@ function render(keep) {
   };
   if (shownKey === key) { const y = scrollY; draw(); if (keep === true) scrollTo(0, y); } else {
     clearLayers();
-    transition(() => { draw(); scrollTo(0, 0); }, 'page');
+    const open = () => { draw(); scrollTo(0, 0); };
+    splash ? open() : transition(open, 'page');
   }
   shownKey = key;
   if (app.prefs.rememberPage && app.prefs.lastPage !== key) setPref('lastPage', key);
