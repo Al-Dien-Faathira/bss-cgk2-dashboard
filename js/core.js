@@ -1,0 +1,246 @@
+// Shared building blocks: safe HTML, API calls, preferences, formatting, sound, tooltips, dialogs.
+import { API_URL } from './config.js';
+
+/* ---------- Safe HTML: every value is escaped unless it was itself made by html`` ---------- */
+class Safe { constructor(s) { this.s = s; } toString() { return this.s; } }
+const ENT = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+export const esc = s => String(s).replace(/[&<>"']/g, c => ENT[c]);
+const put = v => v === null || v === undefined || v === false ? '' : v instanceof Safe ? v.s : Array.isArray(v) ? v.map(put).join('') : esc(v);
+export const html = (parts, ...vals) => new Safe(parts.reduce((out, p, i) => out + put(vals[i - 1]) + p));
+export const $ = (sel, root = document) => root.querySelector(sel);
+export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+export const on = (root, type, sel, fn) => root.addEventListener(type, e => { const t = e.target.closest(sel); if (t && root.contains(t)) fn(e, t); });
+export const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+
+/* ---------- App state ---------- */
+export const app = { token: sessionStorage.getItem('bss-token') || '', user: null, settings: {}, prefs: {}, model: null, meta: null, disc: new Set(), vendor: new Set() };
+
+export const DEFAULT_PREFS = { theme: 'dark', textSize: 16, density: 'comfortable', reduceMotion: false, contrast: false, collapsed: false, sound: true, volume: 30, tooltips: true, landing: 'summary', rows: 50, rememberPage: false, lastPage: '', discipline: '', vendor: '', tourDone: false };
+
+export const calm = () => app.prefs.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Runs a page change with a short cross-fade where the browser supports it. */
+export function transition(change, kind) {
+  if (!document.startViewTransition || calm() || document.hidden) return change();
+  document.documentElement.dataset.change = kind;
+  const t = document.startViewTransition(change);
+  t.ready.catch(() => {}); // skipped by a newer transition
+}
+export function applyPrefs() {
+  const p = app.prefs, root = document.documentElement;
+  const theme = p.theme === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : p.theme;
+  const set = () => {
+    root.dataset.theme = theme;
+    root.dataset.density = p.density;
+    root.dataset.contrast = p.contrast ? 'high' : '';
+    root.dataset.motion = p.reduceMotion ? 'reduce' : '';
+    root.style.fontSize = p.textSize + 'px';
+    $('.shell')?.classList.toggle('collapsed', p.collapsed);
+  };
+  if (theme !== root.dataset.theme) transition(set, 'theme'); else set();
+  localStorage.setItem('bss-theme', theme);
+}
+
+const pushPrefs = debounce(() => app.user && api('savePreferences', { preferences: app.prefs }).catch(() => toast('Couldn’t save your preferences', 'error')), 900);
+/** The name the user chose to see; records keep the account name. */
+export const displayName = () => app.prefs.displayName || app.user.name;
+export function setPref(key, value) {
+  app.prefs[key] = value;
+  applyPrefs();
+  pushPrefs();
+}
+
+/* ---------- API ---------- */
+export class ApiError extends Error { constructor(m, code) { super(m); this.code = code; } }
+let onSignedOut = () => {};
+export const whenSignedOut = fn => { onSignedOut = fn; };
+
+export async function api(action, payload = {}) {
+  if (!API_URL) throw new ApiError('The API address is not set. Add it to js/config.js.', 'CONFIG');
+  let out;
+  try {
+    const ua = navigator.userAgent;
+    const device = (ua.match(/Edg|OPR|Firefox|Chrome|Safari/) || ['Browser'])[0].replace('Edg', 'Edge').replace('OPR', 'Opera') + ' on ' + (ua.match(/Windows|Android|iPhone|iPad|Mac OS|Linux/) || ['unknown device'])[0];
+    const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, token: app.token, payload, client: { device, zone: Intl.DateTimeFormat().resolvedOptions().timeZone } }) });
+    out = await res.json();
+  } catch { throw new ApiError('Couldn’t reach the server. Check your connection and try again.', 'NETWORK'); }
+  if (out.ok) return out.data;
+  if (out.code === 'AUTH') onSignedOut(out.error);
+  throw new ApiError(out.error, out.code);
+}
+
+/* ---------- Formatting. Dates are day numbers since 1970-01-01. ---------- */
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const two = n => String(n).padStart(2, '0');
+export const day = d => { if (d === null || d === undefined || d === '') return ''; const x = new Date(d * 864e5); return `${two(x.getUTCDate())}-${MON[x.getUTCMonth()]}-${x.getUTCFullYear()}`; };
+export const dayShort = d => day(d).slice(0, 6);
+export const monthName = d => { const x = new Date(d * 864e5); return MON[x.getUTCMonth()] + ' ' + x.getUTCFullYear(); };
+const wib = ms => new Date(ms + 7 * 36e5);
+export const time = ms => { const x = wib(ms); return two(x.getUTCHours()) + ':' + two(x.getUTCMinutes()); };
+export const today = (ms = Date.now()) => Math.floor((ms + 7 * 36e5) / 864e5);
+export const stamp = ms => ms ? day(today(ms)) + ' ' + time(ms) : '–';
+export const pct = (f, sign) => f === null || f === undefined || isNaN(f) ? '–' : (sign && f > 0 ? '+' : '') + (f * 100).toFixed(1).replace('-', '−') + '%';
+export const num = n => n === null || n === undefined ? '–' : Number(n).toLocaleString('en-US');
+export const plural = (n, word, many) => num(n) + ' ' + (n === 1 ? word : many || word + 's');
+
+/* ---------- Icons (20px grid, drawn for this dashboard) ---------- */
+const P = {
+  summary: 'M3 16V9m5 7V4m5 12v-5m4 5V7', schedule: 'M3 5h9M6 10h8M9 15h8', overview: 'M3 4h6v5H3zM11 4h6v5h-6zM3 12h14v4H3z', timeline: 'M4 3v14M7 6h6M9 10h7M7 14h4',
+  daily: 'M4 4h12v13H4zM4 8h12M7 2v4M13 2v4M7 12l2 2 4-4', status: 'M4 5h1M4 10h1M4 15h1M8 5h8M8 10h8M8 15h8', vendor: 'M3 17V8l5-3v12M8 17V3l9 4v10M2 17h16M12 10h1M12 13h1',
+  scurve: 'M3 17c8 0 5-13 14-13', equipment: 'M10 3l6 3.5v7L10 17l-6-3.5v-7zM4 6.5l6 3.5 6-3.5M10 10v7', issue: 'M10 3l8 14H2zM10 8v4M10 14.6v.2',
+  links: 'M8 12l4-4M9 6l2-2a3.5 3.5 0 015 5l-2 2M11 14l-2 2a3.5 3.5 0 01-5-5l2-2', settings: 'M3 6h8M15 6h2M3 14h2M9 14h8M13 4v4M7 12v4',
+  admin: 'M10 2l7 3v5c0 4-3 6.5-7 8-4-1.5-7-4-7-8V5zM7.5 10l2 2 3.5-4', search: 'M9 3a6 6 0 100 12A6 6 0 009 3zM13.5 13.5L18 18', menu: 'M3 5h14M3 10h14M3 15h14',
+  sun: 'M10 6.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7zM10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.4 1.4M14.6 14.6L16 16M4 16l1.4-1.4M14.6 5.4L16 4', moon: 'M16.5 12A7 7 0 018 3.500a7 7 0 108.500 8.500z',
+  sound: 'M3 8v4h3l4 3V5L6 8zM13 7.5a3.5 3.5 0 010 5M15 5a7 7 0 010 10', mute: 'M3 8v4h3l4 3V5L6 8zM13 8l4 4M17 8l-4 4', user: 'M10 3a3.5 3.5 0 100 7 3.5 3.5 0 000-7zM3.5 17c.5-3.5 3-5 6.5-5s6 1.5 6.5 5',
+  out: 'M8 3H4v14h4M9 10h8M14 7l3 3-3 3', down: 'M5 8l5 5 5-5', right: 'M8 5l5 5-5 5', left: 'M12 5l-5 5 5 5', close: 'M5 5l10 10M15 5L5 15', filter: 'M3 4h14l-5.5 6.5V16l-3 1v-6.5z',
+  columns: 'M3 4h14v12H3zM8 4v12M12.5 4v12', file: 'M5 2h7l4 4v12H5zM12 2v4h4', info: 'M10 2.5a7.5 7.5 0 100 15 7.5 7.5 0 000-15zM10 9v5M10 6.3v.2', check: 'M4 10.5l4 4 8-9',
+  refresh: 'M16 6a7 7 0 10.8 6M16.5 2.5v4h-4', plus: 'M10 4v12M4 10h12', more: 'M5 10h.1M10 10h.1M15 10h.1', clock: 'M10 2.5a7.5 7.5 0 100 15 7.5 7.5 0 000-15zM10 6v4l3 2',
+  pin: 'M10 18s-6-5.5-6-10a6 6 0 0112 0c0 4.5-6 10-6 10zM10 6a2 2 0 100 4 2 2 0 000-4z', target: 'M10 3v14M3 10h4M13 10h4M10 7a3 3 0 100 6 3 3 0 000-6z'
+};
+export const icon = (name, cls = '') => html`<svg class="ic ${cls}" viewBox="0 0 20 20" aria-hidden="true"><path d="${P[name] || ''}"/></svg>`;
+
+/* ---------- Status badges: always icon + text ---------- */
+const STATUS = { 0: ['idle', '○', 'Not started'], 1: ['active', '◐', 'In progress'], 2: ['done', '✓', 'Completed'], behind: ['active', '◐', 'In progress – behind schedule'], ontrack: ['good', '◐', 'In progress – on schedule'], overdue: ['bad', '⚠', 'Overdue'], none: ['idle', '–', 'No Cx status'] };
+export const statusText = s => STATUS[s][2];
+export const statusMark = s => STATUS[s][1];
+export const badge = (s, label) => html`<span class="badge ${STATUS[s][0]}"><i aria-hidden="true">${STATUS[s][1]}</i>${label || STATUS[s][2]}</span>`;
+export const varianceTag = pts => pts === null || pts === undefined ? '–' : html`<span class="variance ${pts < 0 ? 'neg' : pts > 0 ? 'pos' : ''}">${pts > 0 ? '+' : ''}${Number(pts).toFixed(1).replace('-', '−')}%</span>`;
+export const meter = (f, cls = '') => html`<span class="meter ${cls}"><i style="transform:scaleX(${Math.max(0, Math.min(1, f || 0))})"></i></span>`;
+
+/* ---------- Sound: short tones, only after the first interaction ---------- */
+let audio;
+const TONES = { click: [[520, 0, .05]], toggle: [[420, 0, .05], [620, .05, .06]], success: [[523, 0, .07], [784, .07, .08]], error: [[240, 0, .08], [190, .07, .08]], notify: [[660, 0, .07], [660, .08, .07]] };
+export function play(kind) {
+  if (app.prefs.sound === false || !navigator.userActivation?.hasBeenActive) return;
+  audio ||= new AudioContext();
+  for (const [f, at, len] of TONES[kind]) {
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at;
+    o.frequency.value = f;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime((app.prefs.volume ?? 30) / 100 * .35, t + .008);
+    g.gain.linearRampToValueAtTime(0, t + len);
+    o.connect(g).connect(audio.destination);
+    o.start(t); o.stop(t + len);
+  }
+}
+document.addEventListener('click', e => { const b = e.target.closest('button, a[href]'); if (b && !b.dataset.quiet) play(b.role === 'switch' ? 'toggle' : 'click'); });
+
+/* ---------- Toast ---------- */
+export function toast(message, kind = 'success') {
+  const t = document.createElement('div');
+  t.className = 'toast ' + kind;
+  t.innerHTML = html`${icon(kind === 'error' ? 'issue' : 'check')}<span>${message}</span>`;
+  $('#toasts').append(t);
+  play(kind === 'error' ? 'error' : 'success');
+  setTimeout(() => t.remove(), kind === 'error' ? 7000 : 4000);
+}
+
+/* ---------- Tooltip: hover 300ms, keyboard focus, long-press ---------- */
+let tip, tipTimer;
+function showTip(el) {
+  if (!el.isConnected || (app.prefs.tooltips === false && !el.dataset.tipAlways)) return;
+  hideTip();
+  tip = document.createElement('div');
+  tip.className = 'tip'; tip.setAttribute('role', 'tooltip');
+  tip.textContent = el.dataset.tip;
+  if (el.dataset.key) tip.append(Object.assign(document.createElement('kbd'), { textContent: el.dataset.key }));
+  ($('dialog[open]') || document.body).append(tip);
+  place(tip, el.getBoundingClientRect(), 8);
+}
+export function hideTip() { clearTimeout(tipTimer); tip?.remove(); tip = null; }
+export function place(box, r, gap = 6, align = 'center') {
+  const b = box.getBoundingClientRect();
+  const x = align === 'center' ? r.left + r.width / 2 - b.width / 2 : align === 'end' ? r.right - b.width : r.left;
+  const y = r.bottom + gap + b.height < innerHeight - 4 ? r.bottom + gap : Math.max(4, r.top - b.height - gap);
+  box.style.left = Math.max(6, Math.min(innerWidth - b.width - 6, x)) + 'px';
+  box.style.top = y + 'px';
+}
+document.addEventListener('pointerover', e => { const t = e.target.closest?.('[data-tip]'); clearTimeout(tipTimer); if (!t) return hideTip(); if (e.pointerType !== 'touch') tipTimer = setTimeout(() => showTip(t), 300); });
+document.addEventListener('pointerdown', e => { hideTip(); const t = e.target.closest?.('[data-tip]'); if (t && e.pointerType === 'touch') tipTimer = setTimeout(() => showTip(t), 500); });
+document.addEventListener('pointerup', () => clearTimeout(tipTimer));
+document.addEventListener('focusin', e => { const t = e.target.closest?.('[data-tip]'); if (t && e.target.matches(':focus-visible')) showTip(t); });
+document.addEventListener('focusout', hideTip);
+addEventListener('scroll', hideTip, true);
+
+/* ---------- Popover, dialog, side panel ---------- */
+let popDone;
+export function closePopover() { const f = popDone; popDone = null; f?.(); }
+export function popover(anchor, content, align = 'start') {
+  const again = popDone?.anchor === anchor;
+  closePopover();
+  if (again) return null;
+  const box = document.createElement('div');
+  box.className = 'popover'; box.innerHTML = content;
+  $('#layer').append(box);
+  place(box, anchor.getBoundingClientRect(), 6, align);
+  anchor.setAttribute('aria-expanded', 'true');
+  const away = e => { if (!box.contains(e.target) && !anchor.contains(e.target)) closePopover(); };
+  const key = e => { if (e.key === 'Escape') { closePopover(); anchor.focus(); } };
+  setTimeout(() => document.addEventListener('pointerdown', away));
+  document.addEventListener('keydown', key);
+  popDone = () => { box.remove(); anchor.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key); };
+  popDone.anchor = anchor;
+  $('input, button', box)?.focus({ preventScroll: true });
+  return box;
+}
+
+/**
+ * Opens a modal dialog and resolves with the form data, or null when it is cancelled.
+ * actions: [label, value, class]; an empty value is a cancel button. onSubmit may throw to show an error.
+ */
+export function dialog({ title, body, actions = [['Close', '']], kind = '', onSubmit, locked }) {
+  return new Promise(resolve => {
+    const d = document.createElement('dialog');
+    d.className = 'dialog ' + kind;
+    d.innerHTML = html`<form method="dialog" novalidate><header><h2>${title}</h2>${locked ? '' : html`<button type="button" class="btn icon" data-x aria-label="Close">${icon('close')}</button>`}</header>
+      <div class="dialog-body">${body}</div><p class="form-error" role="alert"></p>
+      <footer>${actions.map(([label, value, cls]) => value ? html`<button class="btn ${cls || ''}" value="${value}">${label}</button>` : html`<button type="button" class="btn" data-x>${label}</button>`)}</footer></form>`;
+    $('#layer').append(d);
+    const done = v => { if (d.open) d.close(); d.remove(); resolve(v); };
+    d.finish = done;
+    d.addEventListener('cancel', e => { e.preventDefault(); if (!locked) done(null); });
+    on(d, 'click', '[data-x]', () => done(null));
+    $('form', d).addEventListener('submit', async e => {
+      e.preventDefault();
+      const data = { ...Object.fromEntries(new FormData(e.target)), action: e.submitter?.value || '' };
+      if (!onSubmit) return done(data);
+      const buttons = $$('footer button', d);
+      buttons.forEach(b => { b.disabled = true; });
+      try { done(await onSubmit(data) ?? data); } catch (err) { $('.form-error', d).textContent = err.message; play('error'); }
+      buttons.forEach(b => { b.disabled = false; });
+    });
+    d.showModal();
+    ($('input:not([type=hidden]), textarea, select', d) || $('footer button:last-child', d))?.focus();
+  });
+}
+export const confirmBox = (title, text, label = 'Confirm', cls = 'primary') => dialog({ title, body: html`<p>${text}</p>`, actions: [['Cancel', ''], [label, 'yes', cls]] }).then(Boolean);
+
+let closeSide = () => {};
+export function sidePanel(title, body) {
+  closeSide();
+  const p = document.createElement('aside'), back = document.activeElement;
+  p.className = 'side'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', title); p.tabIndex = -1;
+  p.innerHTML = html`<header><h2>${title}</h2><button class="btn icon" data-x data-tip="Close" aria-label="Close">${icon('close')}</button></header><div class="side-body">${body}</div>`;
+  $('#layer').append(p);
+  p.focus();
+  const key = e => { if (e.key === 'Escape' && !$('dialog[open]')) closeSide(); };
+  const away = e => { if (!e.target.closest('.side, dialog, .popover, .tip, [data-eq]')) closeSide(); };
+  closeSide = () => { closeSide = () => {}; p.remove(); document.removeEventListener('keydown', key); document.removeEventListener('pointerdown', away); if (back?.isConnected) back.focus({ preventScroll: true }); };
+  $('[data-x]', p).onclick = () => closeSide();
+  document.addEventListener('keydown', key);
+  document.addEventListener('pointerdown', away);
+  return p;
+}
+export function clearLayers() { closePopover(); closeSide(); hideTip(); $$('#layer > *').forEach(x => x.finish ? x.finish(null) : x.remove()); }
+
+/** Small (i) button that explains a term. */
+export const info = text => html`<button type="button" class="info" data-quiet="1" data-tip-always="1" data-tip="${text}" aria-label="${text}">${icon('info')}</button>`;
+/** On small screens each table row becomes a card, so every cell needs the name of its column. */
+export function cardRows(root) {
+  for (const t of $$('table:not(.data, .by-level)', root)) {
+    const [top, sub] = t.tHead.rows, text = x => x.textContent.trim();
+    const names = sub ? [text(top.cells[0]), ...[...top.cells].slice(1).flatMap(g => Array(g.colSpan).fill(text(g))).map((g, i) => g + ' ' + text(sub.cells[i]).toLowerCase())] : [...top.cells].map(text);
+    for (const row of t.tBodies[0].rows) [...row.cells].forEach((x, i) => { x.dataset.label = names[i] || ''; });
+    t.classList.add('flow');
+  }
+}
+export const emptyState = (title, text, action) => html`<div class="empty"><h3>${title}</h3><p>${text}</p>${action}</div>`;

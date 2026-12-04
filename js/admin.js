@@ -1,0 +1,175 @@
+// Developer pages: data review and publishing, users, activity log, system settings.
+import { app, api, html, $, $$, on, icon, toast, dialog, confirmBox, day, stamp, num, pct, plural, today, emptyState, info, cardRows } from './core.js';
+import { table } from './table.js';
+
+const dl = list => html`<dl class="rows">${list.map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>`;
+const size = n => n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1000)) + ' KB';
+const run = async (button, work) => {
+  const text = button.textContent;
+  button.disabled = true; button.textContent = 'Working…';
+  try { await work(); } catch (err) { toast(err.message, 'error'); }
+  if (button.isConnected) { button.disabled = false; button.textContent = text; }
+};
+const loading = host => { const el = document.createElement('div'); host.replaceChildren(el); el.innerHTML = '<div class="card skeleton tall"></div>'; return el; };
+
+/* ---------- Data ---------- */
+const HOW = { exact: 'Same ID', renamed: 'Renamed', review: 'Matched by room order', manual: 'Set by developer', removed: 'Not in the register', activity: 'Activity, not equipment' };
+
+export async function dataPage(host) {
+  const el = loading(host), again = () => dataPage(host);
+  const [box, draft, snaps] = await Promise.all([api('getInboxStatus'), api('getDraft'), api('listSnapshots')]);
+  const sync = draft?.sample?.sync || app.model?.snap.sync, kind = { progress: 'Progress', activity: 'Daily activity', schedule: 'Schedule' };
+  const errors = draft ? draft.issues.filter(i => i.level === 'error').length : 0;
+  el.innerHTML = html`<section class="card"><div class="section-head"><h2>Inbox</h2><span class="soft">Last sync ${stamp(box.lastSync)}${box.nextSync ? ', next ' + stamp(box.nextSync) : ''}</span><span class="grow"></span><a class="btn" href="${box.inboxUrl}" target="_blank" rel="noopener noreferrer">${icon('file')}Open Inbox folder</a><button class="btn primary" data-sync>Sync now</button></div>
+      ${box.files.length ? html`<div class="table-wrap"><table><thead><tr><th>File</th><th>Type</th><th>Uploaded</th><th>Status</th><th>Reason</th></tr></thead><tbody>${box.files.map(f => html`<tr><th scope="row">${f.name}</th><td>${kind[f.type] || 'Unrecognized'}</td><td>${stamp(f.uploaded)}</td><td>${f.status}</td><td>${f.reason}</td></tr>`)}</tbody></table></div>` : html`<p class="soft">The Inbox is empty. Upload a new Daily Cx Work Summary, Daily Cx Activity Plan or Cx Schedule workbook, then sync.</p>`}</section>
+    ${draft ? html`<section class="card"><div class="section-head"><h2>${errors ? 'This data can’t be published' : 'Review before publishing'}</h2><span class="soft">Synced ${stamp(draft.created)}</span></div>
+      ${dl([['Data date', draft.dataDate ? day(draft.dataDate) : 'Not found'], ...draft.sources.map(s => [kind[s.type], s.name + (s.fresh ? ' (new)' : ' (unchanged)')])])}
+      <div class="two"><div><h3>Changes from the published data</h3>${draft.changes.length ? html`<ul class="plain">${draft.changes.map(c => html`<li>${c}</li>`)}</ul>` : html`<p class="soft">No changes.</p>`}</div>
+      <div><h3>Validation: ${plural(errors, 'error')}, ${plural(draft.issues.length - errors, 'warning')}</h3>${draft.issues.length ? html`<ul class="plain issues">${draft.issues.map(i => html`<li class="${i.level}"><b>${i.level === 'error' ? 'Error' : 'Warning'}</b> ${i.sheet}${i.row ? ', row ' + i.row : ''}${i.sheet ? ': ' : ''}${i.message}</li>`)}</ul>` : html`<p class="soft">No problems found.</p>`}</div></div>
+      ${draft.sample ? html`<h3>Sample of the new data</h3><div class="table-wrap"><table><thead><tr><th>Cx level</th><th class="n">Equipment</th><th class="n">Completed</th><th class="n">In progress</th><th class="n">Planned</th><th class="n">Actual</th></tr></thead><tbody>${draft.sample.levels.slice(0, 3).map(l => html`<tr><th scope="row">${l.key}</th><td class="n">${num(l.total)}</td><td class="n">${num(l.done)}</td><td class="n">${num(l.active)}</td><td class="n">${pct(l.plan)}</td><td class="n">${pct(l.actual)}</td></tr>`)}</tbody></table></div>
+        <p class="note">${plural(draft.sample.counts.equipment, 'equipment', 'equipment')}, ${plural(draft.sample.counts.daily, 'daily activity row')}, ${plural(draft.sample.counts.schedule, 'schedule line')}.</p>` : ''}
+      ${errors ? html`<p class="note">Fix the errors in the workbook, upload it again and sync. The dashboard keeps showing the published data.</p>` : html`<p class="actions"><label class="check"><input type="checkbox" data-reviewed>I have reviewed this data</label><button class="btn primary" data-publish disabled>Publish</button></p>`}</section>` : ''}
+    <section class="card"><div class="section-head"><h2>Snapshot history</h2><span class="grow"></span><button class="btn" data-del disabled>Delete selected</button><button class="btn" data-delall>Delete all except current</button></div>
+      ${snaps.length ? html`<div class="table-wrap"><table><thead><tr><th></th><th>Data date</th><th>Status</th><th>Published</th><th>By</th><th class="n">Size</th><th>Changes</th><th></th></tr></thead><tbody>${snaps.map(s => html`<tr><td>${s.live || s.status === 'deleted' ? '' : html`<input type="checkbox" data-pick="${s.id}" aria-label="Select ${s.id}">`}</td><td>${day(s.dataDate)}</td><td>${s.live ? html`<b>Current</b>` : s.status.replace('_', ' ').replace(/^./, c => c.toUpperCase())}</td><td>${stamp(s.publishedAt)}</td><td>${s.publishedBy}</td><td class="n">${size(s.size)}</td><td class="wrap">${s.changes}</td><td>${!s.live && (s.status === 'published' || s.status === 'rolled_back') ? html`<button class="btn" data-roll="${s.id}" data-date="${day(s.dataDate)}">Roll back to this</button>` : ''}</td></tr>`)}</tbody></table></div>` : emptyState('No snapshots yet', 'A snapshot is stored every time new data is synced.')}</section>
+    <section class="card"><div class="section-head"><h2>Equipment ID match</h2>${info('The Cx Schedule and the Equipment Register do not always use the same ID. This list shows how each schedule ID was matched.')}<span class="grow"></span><button class="btn" data-rebuild data-tip="Read both workbooks again with your corrections">Apply corrections</button></div><div id="ids"></div></section>`;
+
+  cardRows(el);
+  if (sync) table($('#ids', el), {
+    id: 'ids', rows: () => sync.pairs.map(p => ({ s: p[0], r: p[1], how: HOW[p[2]] || p[2], why: p[3] })), unit: 'schedule IDs', label: 'Equipment ID match', search: r => r.s + ' ' + (r.r || '') + ' ' + (r.why || ''),
+    columns: [{ k: 's', label: 'ID in Cx Schedule', get: r => r.s }, { k: 'r', label: 'ID in Equipment Register', get: r => r.r || '' }, { k: 'how', label: 'Match', get: r => r.how }, { k: 'why', label: 'Reason', get: r => r.why || '' }, { k: 'x', label: 'Correction', get: () => '', filter: false, cell: r => html`<button class="btn row-btn" data-map="${r.s}" data-now="${r.r || ''}">Change</button>` }]
+  });
+
+  const refreshSync = (b, rebuild) => run(b, async () => {
+    const r = await api('sync', { rebuild });
+    if (!r.found) toast('No new files in the Inbox'); else toast(r.errors ? plural(r.errors, 'error') + ' found' : 'Ready for review', r.errors ? 'error' : 'success');
+    await again();
+  });
+  on(el, 'click', '[data-sync]', (e, b) => refreshSync(b, false));
+  on(el, 'click', '[data-rebuild]', (e, b) => refreshSync(b, true));
+  on(el, 'change', '[data-reviewed]', (e, c) => { $('[data-publish]', el).disabled = !c.checked; });
+  on(el, 'click', '[data-publish]', async (e, b) => {
+    if (!await confirmBox('Publish this data?', `Everyone will see data as of ${day(draft.dataDate)}.`, 'Publish')) return;
+    run(b, async () => { await api('publish', { id: draft.id, reviewed: true }); toast('Data published'); await app.open(); });
+  });
+  on(el, 'click', '[data-roll]', async (e, b) => {
+    if (!await confirmBox('Roll back?', `Everyone will see data as of ${b.dataset.date} again.`, 'Roll back')) return;
+    run(b, async () => { await api('rollback', { id: b.dataset.roll }); toast('Rolled back'); await app.open(); });
+  });
+  const picked = () => $$('[data-pick]:checked', el).map(x => x.dataset.pick);
+  on(el, 'change', '[data-pick]', () => { $('[data-del]', el).disabled = !picked().length; });
+  const remove = async p => {
+    const r = await dialog({ title: 'Delete snapshots?', body: html`<p>${p.all ? 'Every snapshot except the current one' : plural(p.ids.length, 'snapshot')} will move to the Drive trash.</p><label class="field">Type DELETE to confirm<input name="confirm" autocomplete="off"></label>`, actions: [['Cancel', ''], ['Delete', 'yes', 'danger']], onSubmit: async d => ({ n: await api('deleteSnapshots', { ...p, confirm: d.confirm }) }) });
+    if (r) { toast(plural(r.n, 'snapshot') + ' deleted'); again(); }
+  };
+  on(el, 'click', '[data-del]', () => remove({ ids: picked() }));
+  on(el, 'click', '[data-delall]', () => remove({ all: true }));
+  on(el, 'click', '[data-map]', async (e, b) => {
+    const id = b.dataset.map;
+    const r = await dialog({
+      title: 'Change the match', body: html`<p>Schedule ID <b>${id}</b></p><label class="field">Equipment ID in the register<input name="equipment" list="register" value="${b.dataset.now}" autocomplete="off"></label><datalist id="register">${(app.model?.eq || []).map(x => html`<option value="${x.id}">`)}</datalist><p class="note">Leave it empty if this line is not equipment.</p>`,
+      actions: [['Cancel', ''], ['Use automatic match', 'auto'], ['Save', 'save', 'primary']],
+      onSubmit: async d => {
+        const eq = d.equipment.trim();
+        if (d.action === 'save' && eq && app.model && !app.model.byId.has(eq)) throw new Error('That ID is not in the Equipment Register.');
+        await api('saveIdMap', { schedule: id, equipment: d.action === 'auto' ? null : eq });
+        return d;
+      }
+    });
+    if (r) toast('Saved. Select Apply corrections to use it.');
+  });
+}
+
+/* ---------- Users ---------- */
+const showPassword = r => dialog({ title: 'Temporary password', body: html`<p>Give this password to <b>${r.username}</b>. It is shown only once and must be changed at first sign-in.</p><p class="secret can-copy">${r.temporaryPassword}</p>`, actions: [['Done', 'ok', 'primary']] });
+const own = html`<label class="field">Your own password<input name="password" type="password" autocomplete="current-password"></label>`;
+const roles = now => html`<label class="field">Role<select name="role"><option value="viewer" ${now === 'viewer' ? html`selected` : ''}>Viewer</option><option value="developer" ${now === 'developer' ? html`selected` : ''}>Developer</option></select></label>`;
+
+export async function usersPage(host) {
+  const el = loading(host), users = await api('listUsers'), again = () => usersPage(host);
+  el.innerHTML = html`<section class="card"><div class="section-head"><h2>${plural(users.length, 'user')}</h2><span class="grow"></span><button class="btn primary" data-new>${icon('plus')}Create user</button></div>
+    <div class="table-wrap"><table><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Status</th><th>Last sign-in</th><th>Created</th><th>Actions</th></tr></thead><tbody>${users.map(u => { const self = u.id === app.user.id; return html`<tr><th scope="row">${u.name}</th><td>${u.username}</td><td>${u.role === 'developer' ? 'Developer' : 'Viewer'}</td><td>${!u.active ? 'Deactivated' : u.locked ? 'Locked' : u.mustChange ? 'Waiting for first password change' : 'Active'}</td><td>${stamp(u.lastLogin)}</td><td>${stamp(u.created)}</td>
+      <td class="row-actions"><button class="btn" data-op="edit" data-id="${u.id}">Edit</button>${u.locked ? html`<button class="btn" data-op="unlock" data-id="${u.id}">Unlock</button>` : ''}${self ? '' : html`<button class="btn" data-op="reset" data-id="${u.id}">Reset password</button><button class="btn" data-op="${u.active ? 'deactivate' : 'activate'}" data-id="${u.id}">${u.active ? 'Deactivate' : 'Activate'}</button><button class="btn danger" data-op="delete" data-id="${u.id}">Delete</button>`}</td></tr>`; })}</tbody></table></div></section>`;
+  cardRows(el);
+  on(el, 'click', '[data-new]', async () => {
+    const r = await dialog({ title: 'Create user', body: html`<label class="field">Full name<input name="name" autocomplete="off"></label><label class="field">Username<input name="username" autocomplete="off"></label>${roles('viewer')}<div data-dev hidden>${own}</div>`, actions: [['Cancel', ''], ['Create user', 'yes', 'primary']], onSubmit: d => api('createUser', d) });
+    if (r) { await showPassword(r); again(); }
+  });
+  on(el, 'click', '[data-op]', async (e, b) => {
+    const u = users.find(x => x.id === b.dataset.id), op = b.dataset.op, send = d => api('changeUser', { ...d, id: u.id, op }), sure = op === 'delete' || u.role === 'developer';
+    if (op === 'unlock' || (op === 'activate' && !sure)) { run(b, async () => { await send({}); toast('User updated'); again(); }); return; }
+    const text = { edit: ['Edit user', 'Save'], activate: ['Activate this user?', 'Activate'], deactivate: ['Deactivate this user?', 'Deactivate'], reset: ['Reset this password?', 'Reset password'], delete: ['Delete this user?', 'Delete'] }[op];
+    const why = { activate: `${u.name} will be able to sign in again.`, deactivate: `${u.name} will be signed out and can’t sign in again until you activate the account.`, reset: `${u.name} will be signed out and needs the new temporary password.`, delete: `The account of ${u.name} will be removed. This can’t be undone.` }[op];
+    const self = u.id === app.user.id;
+    const r = await dialog({
+      title: text[0], body: op === 'edit' ? html`<label class="field">Full name<input name="name" value="${u.name}"></label>${self ? html`<input type="hidden" name="role" value="${u.role}">` : html`${roles(u.role)}<div data-dev ${u.role === 'developer' ? '' : html`hidden`}>${own}</div>`}` : html`<p>${why}</p>${sure ? own : ''}`,
+      actions: [['Cancel', ''], [text[1], 'yes', op === 'delete' ? 'danger' : 'primary']], onSubmit: send
+    });
+    if (!r) return;
+    if (r.temporaryPassword) await showPassword(r); else toast('User updated');
+    again();
+  });
+}
+// Choosing the developer role, or changing a role, needs the password of the signed-in developer.
+document.addEventListener('change', e => { if (e.target.name === 'role') { const box = e.target.closest('form')?.querySelector('[data-dev]'); if (box) box.hidden = false; } });
+
+/* ---------- Activity log ---------- */
+export async function logPage(host) {
+  const el = loading(host), iso = d => new Date(d * 864e5).toISOString().slice(0, 10), now = today();
+  const ms = v => Date.parse(v + 'T00:00:00+07:00');
+  el.innerHTML = html`<section class="card"><div class="toolbar"><label class="field-inline">From <input type="date" name="from" value="${iso(now - 6)}"></label><label class="field-inline">To <input type="date" name="to" value="${iso(now)}"></label></div><div id="log"></div></section>`;
+  const load = async () => {
+    const from = $('[name=from]', el).value, to = $('[name=to]', el).value;
+    if (!from || !to) return;
+    const rows = await api('getLogs', { from: ms(from), to: ms(to) + 864e5 - 1 });
+    table($('#log', el), {
+      id: 'log', rows: () => rows, unit: 'entries', label: 'Activity log', search: r => r.join(' '), emptyTitle: 'No activity in these dates', emptyText: 'Choose other dates.',
+      columns: [{ k: 't', label: 'Time (WIB)', get: r => r[0], cell: r => stamp(r[0]), filter: false }, ...['User', 'Role', 'Action', 'Detail', 'Location', 'Device'].map((l, i) => ({ k: l, label: l, get: r => r[i + 1], filter: l !== 'Detail' }))]
+    });
+  };
+  const safe = () => load().catch(err => toast(err.message, 'error'));
+  on(el, 'change', 'input[type=date]', safe);
+  await load();
+}
+
+/* ---------- System settings ---------- */
+const FIELDS = {
+  Project: [['location', 'Project location'], ['data_date', 'Data date override', 'date', 'Leave empty to use the date in the workbook'], ['announcement', 'Announcement for all users', 'area']],
+  Schedule: [['tolerance', 'On schedule tolerance (%)', 'number'], ['workdays', 'Working days', [[5, 'Monday to Friday'], [6, 'Monday to Saturday'], [7, 'Every day']]], ['holidays', 'Holidays', 'area', 'Dates like 2026-12-25, separated by commas']],
+  Workbooks: [['progress_keyword', 'Progress file name contains'], ['activity_keyword', 'Daily activity file name contains'], ['schedule_keyword', 'Schedule file name contains'], ['schedule_group', 'Schedule group pattern'], ['level_pattern', 'Cx level pattern'], ['sync_minutes', 'Automatic sync', [[0, 'Off'], [30, 'Every 30 minutes'], [60, 'Every 60 minutes']]]],
+  Storage: [['retention_days', 'Keep snapshots (days)', 'number'], ['log_days', 'Keep activity log (days)', 'number'], ['trash_old_files', 'Trash old files', 'bool', 'Moves the old workbooks to the trash after publishing']],
+  'Sign-in': [['idle_minutes', 'Inactivity limit (minutes)', 'number'], ['session_hours', 'Longest session (hours)', 'number'], ['password_min', 'Password length (minimum)', 'number'], ['login_attempts', 'Attempts before lockout', 'number'], ['lockout_minutes', 'Lockout (minutes)', 'number'], ['maintenance', 'Maintenance mode', 'bool', 'Only developers can sign in']],
+  Protection: [['anti_copy', 'Block copying', 'bool'], ['watermark', 'Show watermark', 'bool'], ['block_print', 'Block printing', 'bool']]
+};
+
+export async function systemPage(host) {
+  const el = loading(host);
+  let [s, links] = await Promise.all([api('getSettings'), api('getAllLinks')]);
+  const input = ([k, label, type, hint]) => {
+    const v = s[k];
+    if (type === 'bool') return html`<div class="set"><b class="label">${label}${hint ? info(hint) : ''}</b><button type="button" class="switch" role="switch" aria-checked="${!!v}" aria-label="${label}" data-key="${k}"><i></i></button></div>`;
+    const c = Array.isArray(type) ? html`<select name="${k}" aria-label="${label}">${type.map(([a, t]) => html`<option value="${a}" ${a === v ? html`selected` : ''}>${t}</option>`)}</select>` : type === 'area' ? html`<textarea name="${k}" rows="1" aria-label="${label}">${v}</textarea>` : html`<input name="${k}" type="${type || 'text'}" value="${v}" aria-label="${label}">`;
+    return html`<div class="field"><span class="label">${label}${hint ? info(hint) : ''}</span>${c}</div>`;
+  };
+  el.innerHTML = html`<form class="card panel">${Object.entries(FIELDS).map(([t, f]) => html`<section><h2>${t}</h2><div class="controls">${f.map(input)}</div></section>`)}<div class="foot"><button class="btn primary">Save system settings</button></div></form>
+    <section class="card"><div class="section-head"><h2>Project links</h2><span class="grow"></span><button class="btn" data-add>${icon('plus')}Add link</button><button class="btn primary" data-save-links>Save links</button></div><div id="links"></div></section>`;
+  on(el, 'click', '.switch[data-key]', (e, b) => b.setAttribute('aria-checked', b.getAttribute('aria-checked') !== 'true'));
+  $('form', el).onsubmit = e => {
+    e.preventDefault();
+    const next = {}, changed = {};
+    for (const [k, v] of new FormData(e.target)) next[k] = typeof s[k] === 'number' ? +v : v;
+    $$('.switch[data-key]', el).forEach(b => { next[b.dataset.key] = b.getAttribute('aria-checked') === 'true'; });
+    for (const k in next) if (next[k] !== s[k]) changed[k] = next[k];
+    if (!Object.keys(changed).length) return toast('Nothing to save');
+    run(e.submitter, async () => {
+      s = await api('saveSettings', { settings: changed });
+      for (const k in app.settings) app.settings[k] = s[k];
+      toast('System settings saved');
+    });
+  };
+  const draw = () => { $('#links', el).innerHTML = links.length ? html`<div class="link-row"><span>Name</span><span>Address</span><span>Description</span></div>${links.map((l, i) => html`<div class="link-row" data-i="${i}"><input data-f="name" value="${l.name}" aria-label="Name"><input data-f="url" type="url" placeholder="https://" value="${l.url}" aria-label="Address"><input data-f="description" value="${l.description}" aria-label="Description"><button class="btn danger" data-remove>Remove</button></div>`)}` : emptyState('No project links', 'Add the first link.'); };
+  on(el, 'input', '[data-f]', (e, t) => { links[t.closest('[data-i]').dataset.i][t.dataset.f] = t.value; });
+  on(el, 'click', '[data-remove]', (e, t) => { links.splice(t.closest('[data-i]').dataset.i, 1); draw(); });
+  on(el, 'click', '[data-add]', () => { links.push({ name: '', url: '', description: '', active: true }); draw(); $('#links .link-row:last-child input').focus(); });
+  on(el, 'click', '[data-save-links]', (e, b) => run(b, async () => { links = await api('saveLinks', { links }); draw(); app.drawLinks(); toast('Project links saved'); }));
+  draw();
+}
