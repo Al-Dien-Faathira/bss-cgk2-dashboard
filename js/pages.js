@@ -175,19 +175,30 @@ function join(list) {
   return t;
 }
 
-/* ---------- Daily activity ---------- */
+/** Buttons that show one Cx level of a table. -1 is all levels. */
+const levelButtons = now => html`<div class="seg" role="group" aria-label="Cx level">${[-1, 0, 1, 2].map(l => html`<button ${l < 0 ? '' : html`class="lv${l + 1}"`} data-level="${l}" aria-pressed="${l === now}" data-tip="${CX_INFO[l] || 'All Cx levels'}">${LEVELS[l] || 'All'}</button>`)}</div>`;
+
+/* ---------- Daily activity: everything here comes from the sheet "Daily Plan" ---------- */
+let dailyLevel = -1; // stays on the chosen level while the filters change
 export function daily(el) {
   const m = app.model;
   const date = m.snap.planDate || m.date;
   const rows = m.snap.daily.map(r => { const e = m.eq[r[1]], c = e.lv[r[0]]; return { l: r[0], e, c: r.length > 7 ? { before: r[7], start: r[8], finish: r[9] } : c, late: r[2], cat: r[3], eod: r[4] }; }).filter(r => inScope(r.e));
-  const count = f => rows.filter(f).length, due = r => r.c.finish === date;
+  const due = r => r.c.finish === date, byLevel = r => `${LEVELS[r.l]} - ${m.levels[r.l].name}`, groups = [];
+  const show = l => { dailyLevel = l; groups.splice(0, 2, ...(l < 0 ? [byLevel] : []), r => `${r.e.vendor} · ${r.e.type}`); $$('[data-level]', el).forEach(b => b.setAttribute('aria-pressed', +b.dataset.level === l)); };
+  /** The tiles count the rows that are left after every filter of the table. */
+  const tiles = list => {
+    const count = f => list.filter(f).length;
+    $('.tiles', el).innerHTML =html`${[['Plan today', list.length], ['Carry over', count(r => r.cat === 'Carry-over')], ['Planned today', count(r => r.cat === 'Planned Today')], ['Due today', count(due)], ['EOD completed', count(r => r.eod === 'Completed')], ['EOD in progress', count(r => r.eod === 'In Progress')], ['EOD not updated', count(r => !r.eod)]].map(([k, v]) => html`<div><dt>${k}</dt><dd>${num(v)}</dd></div>`)}`;
+  };
+  show(dailyLevel);
   el.innerHTML = html`<div class="day-nav"><button class="btn" data-day="1">${icon('left')}Previous</button><h2>${day(date)}</h2><button class="btn" data-day="-1">Next${icon('right')}</button></div>
-    <dl class="tiles">${[['Plan today', rows.length], ['Carry over', count(r => r.cat === 'Carry-over')], ['Planned today', count(r => r.cat === 'Planned Today')], ['Due today', count(due)], ['EOD completed', count(r => r.eod === 'Completed')], ['EOD in progress', count(r => r.eod === 'In Progress')], ['EOD not updated', count(r => !r.eod)]].map(([k, v]) => html`<div><dt>${k}</dt><dd>${num(v)}</dd></div>`)}</dl><section class="card" id="t"></section>`;
-  table($('#t', el), {
-    id: 'daily', headerFilters: true, rows: () => rows, unit: 'activities', source: 'activity', label: 'Daily activity',
-    groups: [r => `${LEVELS[r.l]} - ${m.levels[r.l].name}`, r => `${r.e.vendor} · ${r.e.type}`], search: r => [r.e.id, r.e.desc, r.e.vendor, r.e.type].join(' '),
+    <dl class="tiles"></dl><section class="card" id="t"></section>`;
+  const t = table($('#t', el), {
+    id: 'daily', headerFilters: true, rows: () => dailyLevel < 0 ? rows : rows.filter(r => r.l === dailyLevel), onRows: tiles, tools: levelButtons(dailyLevel), unit: 'activities', source: 'activity', label: 'Daily activity',
+    emptyTitle: 'No activities planned', emptyText: 'The daily plan has no rows for this selection.', groups, search: r => [r.e.id, r.e.desc, r.e.vendor, r.e.type].join(' '),
     legend: html`<span><b>Carry over</b> planned finish has passed</span><span><b>Planned today</b> the plan window includes this day</span><span><b>Due today</b> planned finish is this day</span><span><b>EOD</b> status reported at end of day</span>`,
-    groupClass: list => 'lv' + (list[0].l + 1),
+    groupClass: list => 'lv' + (list[0].l + 1) + (dailyLevel < 0 ? '' : ' tint'),
     columns: [
       { k: 'id', label: 'Equipment ID', get: r => r.e.id, cell: r => html`${eqLink(r.e)}${under(r.e.desc)}` }, { k: 'vendor', label: 'Vendor', get: r => r.e.vendor },
       { k: 'start', label: 'Plan Start', type: 'date', get: r => r.c.start }, { k: 'finish', label: 'Plan Finish', type: 'date', get: r => r.c.finish },
@@ -196,6 +207,7 @@ export function daily(el) {
     ],
     group: list => ({ start: day(Math.min(...list.map(r => r.c.start ?? Infinity).filter(isFinite))), finish: day(Math.max(...list.map(r => r.c.finish ?? 0))), cat: html`${['Carry-over', 'Planned Today'].map(c => [c, list.filter(r => r.cat === c).length]).filter(x => x[1]).map(([c, n]) => html`<div>${num(n)} ${c.replace('-', ' ').toLowerCase()}</div>`)}<div>${num(list.filter(due).length)} due today</div>`, eod: num(list.filter(r => r.eod).length) + '/' + num(list.length) + ' updated' })
   });
+  on(el, 'click', '[data-level]', (e, b) => { show(+b.dataset.level); t.refresh(); });
   ask('listSnapshotDates').then(list => {
     // One entry per day: a day that was published twice shows its latest version.
     const all = [...list].sort((a, b) => b.planDate - a.planDate || b.publishedAt - a.publishedAt);
@@ -216,7 +228,7 @@ export function overall(el) {
   show(overallLevel);
   const t = table($('#t', el), {
     id: 'overall', headerFilters: true, groupClass: list => overallLevel < 0 ? 'lv' + (list[0].l + 1) : '', rows: () => overallLevel < 0 ? rows : rows.filter(r => r.l === overallLevel),
-    tools: html`<div class="seg" role="group" aria-label="Cx level">${[-1, 0, 1, 2].map(l => html`<button ${l < 0 ? '' : html`class="lv${l + 1}"`} data-level="${l}" aria-pressed="${l === overallLevel}" data-tip="${CX_INFO[l] || 'All Cx levels'}">${LEVELS[l] || 'All'}</button>`)}</div>`, unit: 'equipment rows', source: 'progress', label: 'Overall status',
+    tools: levelButtons(overallLevel), unit: 'equipment rows', source: 'progress', label: 'Overall status',
     groups, search: r => [r.e.id, r.e.desc, r.e.vendor, r.e.type].join(' '),
     columns: [
       { k: 'id', label: 'Equipment ID', get: r => r.e.id, cell: r => html`${eqLink(r.e)}${under(r.e.disc + ' · ' + r.e.vendor)}` }, { k: 'start', label: 'Plan Start', type: 'date', get: r => r.c.start }, { k: 'finish', label: 'Plan Finish', type: 'date', get: r => r.c.finish },
