@@ -26,7 +26,7 @@ app.landingPages = () => Object.keys(PAGES).filter(k => !k.startsWith('admin/'))
 
 /* ---------- Sign in ---------- */
 function loginPage(message = '') {
-  document.title = 'GAIA CGK2 Data Center';
+  document.title = 'GAIA1 CGK2 Data Center';
   $('#app').innerHTML = html`<main class="login"><form class="login-card">${logos()}
     <h1>GAIA1 CGK2</h1><p class="soft"><b>Building Simulation System</b><br>Data Center Project Dashboard</p>
     ${message ? html`<p class="notice" role="status">${message}</p>` : ''}
