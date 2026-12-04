@@ -30,6 +30,11 @@ function levelNumbers(i) {
 }
 
 /* ---------- Summary ---------- */
+/** Date in the file name of the Daily Cx Work Summary (YYYYMMDD), as "04 Dec". Without one: the data date. */
+function fileDay() {
+  const d = app.meta.sources.find(s => s.type === 'progress')?.name.match(/(20\d\d)(0[1-9]|1[0-2])([0-2]\d|3[01])/);
+  return dayShort(d ? Date.UTC(d[1], d[2] - 1, d[3]) / 864e5 : app.model.date).replace('-', ' ');
+}
 export function summary(el) {
   const list = scoped(), date = app.model.date;
   const lv = [0, 1, 2].map(levelNumbers), moves = [0, 1, 2].map(i => {
@@ -49,7 +54,7 @@ export function summary(el) {
 
   el.innerHTML = html`
     <section class="hero"><div class="section-head"><h2>Cx progress</h2>${info(EV)}</div>
-      <div class="changes"><h3>Changes since ${app.model.snap.previousLabel || 'the last update'}</h3>${changes.length ? changes : html`<span>No status changes reported</span>`}</div>
+      <div class="changes"><h3>Changes since ${fileDay()}</h3>${changes.length ? changes : html`<span>No status changes reported</span>`}</div>
       <div class="cards three">${lv.map((t, i) => html`<article class="card level lv${i + 1}">
         <header><h3>${LEVELS[i]}</h3><p>${app.model.levels[i].name}</p></header>
         <div class="figure"><strong data-count="${t.actual * 100}">${pct(t.actual)}</strong><span>actual</span></div>
