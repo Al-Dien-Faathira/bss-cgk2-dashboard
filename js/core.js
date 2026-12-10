@@ -15,7 +15,7 @@ export const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t);
 /* ---------- App state ---------- */
 export const app = { token: sessionStorage.getItem('bss-token') || '', user: null, settings: {}, prefs: {}, model: null, meta: null, disc: new Set(), vendor: new Set(), kept: new Map() };
 
-export const DEFAULT_PREFS = { theme: 'dark', textSize: 16, density: 'comfortable', reduceMotion: false, contrast: false, collapsed: false, sound: true, volume: 30, tooltips: true, landing: 'summary', rows: 50, rememberPage: false, lastPage: '', discipline: '', vendor: '', tourDone: false };
+export const DEFAULT_PREFS = { theme: 'dark', textSize: 16, density: 'comfortable', reduceMotion: false, contrast: false, collapsed: false, sound: true, volume: 30, tooltips: true, landing: 'summary', rows: 50, rememberPage: false, lastPage: '', discipline: '', vendor: '', tourDone: false, broadcastTemplate: '', broadcastLevel: '' };
 
 export const calm = () => app.prefs.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** Runs a page change with a short cross-fade where the browser supports it. */
@@ -104,7 +104,7 @@ const P = {
   sun: 'M10 6.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7zM10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.4 1.4M14.6 14.6L16 16M4 16l1.4-1.4M14.6 5.4L16 4', moon: 'M16.5 12A7 7 0 018 3.500a7 7 0 108.500 8.500z',
   sound: 'M3 8v4h3l4 3V5L6 8zM13 7.5a3.5 3.5 0 010 5M15 5a7 7 0 010 10', mute: 'M3 8v4h3l4 3V5L6 8zM13 8l4 4M17 8l-4 4', user: 'M10 3a3.5 3.5 0 100 7 3.5 3.5 0 000-7zM3.5 17c.5-3.5 3-5 6.5-5s6 1.5 6.5 5',
   out: 'M8 3H4v14h4M9 10h8M14 7l3 3-3 3', down: 'M5 8l5 5 5-5', right: 'M8 5l5 5-5 5', left: 'M12 5l-5 5 5 5', close: 'M5 5l10 10M15 5L5 15', filter: 'M3 4h14l-5.5 6.5V16l-3 1v-6.5z',
-  columns: 'M3 4h14v12H3zM8 4v12M12.5 4v12', file: 'M5 2h7l4 4v12H5zM12 2v4h4', info: 'M10 2.5a7.5 7.5 0 100 15 7.5 7.5 0 000-15zM10 9v5M10 6.3v.2', check: 'M4 10.5l4 4 8-9',
+  columns: 'M3 4h14v12H3zM8 4v12M12.5 4v12', file: 'M5 2h7l4 4v12H5zM12 2v4h4', upload: 'M10 13V3M6 7l4-4 4 4M4 13v4h12v-4', send: 'M3 10l14-7-5 14-2.5-5.5zM9.5 11.5L17 3', info: 'M10 2.5a7.5 7.5 0 100 15 7.5 7.5 0 000-15zM10 9v5M10 6.3v.2', check: 'M4 10.5l4 4 8-9',
   refresh: 'M16 6a7 7 0 10.8 6M16.5 2.5v4h-4', plus: 'M10 4v12M4 10h12', more: 'M5 10h.1M10 10h.1M15 10h.1', clock: 'M10 2.5a7.5 7.5 0 100 15 7.5 7.5 0 000-15zM10 6v4l3 2',
   pin: 'M10 18s-6-5.5-6-10a6 6 0 0112 0c0 4.5-6 10-6 10zM10 6a2 2 0 100 4 2 2 0 000-4z', target: 'M10 3v14M3 10h4M13 10h4M10 7a3 3 0 100 6 3 3 0 000-6z'
 };

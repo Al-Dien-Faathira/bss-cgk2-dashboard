@@ -390,6 +390,8 @@ function protect() {
   document.body.classList.toggle('no-print', !!s.block_print);
 }
 const mayCopy = e => !app.settings.anti_copy || e.target.closest?.('input, textarea, select, .can-copy');
+// A file dropped outside the upload area would replace the page.
+['dragover', 'drop'].forEach(t => document.addEventListener(t, e => { if (!e.target.closest?.('[data-drop]')) e.preventDefault(); }));
 ['contextmenu', 'copy', 'cut', 'dragstart'].forEach(t => document.addEventListener(t, e => { if (!mayCopy(e)) e.preventDefault(); }));
 document.addEventListener('keydown', e => {
   if (!(e.ctrlKey || e.metaKey)) return;

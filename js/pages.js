@@ -3,6 +3,7 @@
 import { app, ask, html, $, $$, on, icon, badge, statusText, statusMark, varianceTag, meter, info, cardRows, emptyState, sidePanel, num, pct, day, dayShort, plural, calm } from './core.js';
 import { LEVELS, levelTotals, totals, statusOf, scoped, isScoped, inScope, laterItems } from './model.js';
 import { table, sourceButton } from './table.js';
+import { openBroadcast } from './broadcast.js';
 
 export const EV = 'Actual is earned value: completed counts 100%, in progress counts 50%. Plan is the progress the schedule expected by the data date. Variance is actual minus plan.';
 const CX_INFO = ['CxL1: Equipment Positioning & Verification', 'CxL2: QA/QC & Static Testing', 'CxL3: Startup & Pre-Functional Testing', 'CxL4: Functional Performance Testing', 'CxL5: Heat Load Test & Integrated System Test'];
@@ -189,7 +190,7 @@ const edge = (pick, dates) => { const list = dates.filter(d => d !== null && d !
 /** Buttons that show one Cx level of a table. -1 is all levels. */
 const levelButtons = now => html`<div class="seg" role="group" aria-label="Cx level">${[-1, 0, 1, 2].map(l => html`<button ${l < 0 ? '' : html`class="lv${l + 1}"`} data-level="${l}" aria-pressed="${l === now}" data-tip="${CX_INFO[l] || 'All Cx levels'}">${LEVELS[l] || 'All'}</button>`)}</div>`;
 
-/* ---------- Daily activity: everything here comes from the sheet "Daily Plan" ---------- */
+/* ---------- Daily activity: everything here comes from the newest "Daily Plan" sheet of the Work Summary ---------- */
 let dailyLevel = -1; // stays on the chosen level while the filters change
 export function daily(el) {
   const m = app.model;
@@ -206,7 +207,7 @@ export function daily(el) {
   el.innerHTML = html`<div class="day-nav"><button class="btn" data-day="1">${icon('left')}Previous</button><h2>${day(date)}</h2><button class="btn" data-day="-1">Next${icon('right')}</button></div>
     <dl class="tiles"></dl><section class="card" id="t"></section>`;
   const t = table($('#t', el), {
-    id: 'daily', headerFilters: true, rows: () => rows.filter(r => inScope(r.e) && (dailyLevel < 0 || r.l === dailyLevel)), onRows: tiles, tools: levelButtons(dailyLevel), unit: 'activities', source: 'activity', label: 'Daily activity',
+    id: 'daily', headerFilters: true, rows: () => rows.filter(r => inScope(r.e) && (dailyLevel < 0 || r.l === dailyLevel)), onRows: tiles, tools: levelButtons(dailyLevel), unit: 'activities', source: 'progress', label: 'Daily activity',
     emptyTitle: 'No activities planned', emptyText: 'The daily plan has no rows for this selection.', groups, search: r => [r.e.id, r.e.desc, r.e.vendor, r.e.type].join(' '),
     legend: html`<span><b>Carry over</b> planned finish has passed</span><span><b>Planned today</b> the plan window includes this day</span><span><b>Due today</b> planned finish is this day</span><span><b>EOD</b> status reported at end of day</span>`,
     groupClass: list => 'lv' + (list[0].l + 1) + (dailyLevel < 0 ? '' : ' tint'),
@@ -265,7 +266,7 @@ export function vendors(el) {
     return html`<td>${stack(t, i, name, vendor, 'pct', `${name}, ${LEVELS[i]}: ${num(t.total)} equipment\n` + parts.map(([s, n]) => `${statusText(s)}: ${num(n)} (${pct(n / t.total)})`).join('\n'))}
       <div class="share">${parts.filter(x => x[1]).map(([s, n]) => html`<span><b>${num(n)}/${num(t.total)}</b> ${statusText(s).toLowerCase()}</span>`)}</div></td>`;
   };
-  el.innerHTML = html`<div class="toolbar">${legend()}${info(EV)}<span class="grow"></span>${sourceButton('progress')}</div>
+  el.innerHTML = html`<div class="toolbar">${legend()}${info(EV)}<span class="grow"></span><button class="btn primary" data-broadcast data-tip="Text with the latest numbers of one vendor, ready to send">${icon('send')}Create broadcast</button>${sourceButton('progress')}</div>
     <div class="cards three">${[0, 1, 2].map(i => html`<section class="card level lv${i + 1}"><header><h3>${LEVELS[i]} status per vendor</h3><p>${app.model.levels[i].name}</p></header>
       <ul class="by-vendor">${groups.map(([v, list]) => [v, totals(i, list)]).filter(x => x[1].total).sort((a, b) => b[1].actual - a[1].actual).map(([v, t]) => html`<li><button class="eq" data-vendor="${v}">${v}</button><small>${num(t.total)} equipment</small><b data-tip="Actual progress">${pct(t.actual)}</b>${stack(t, i, v, v, 'num')}</li>`)}</ul></section>`)}</div>
     <section class="card"><div class="section-head"><h2>All levels</h2><span class="grow"></span>${legend()}</div>
@@ -273,6 +274,7 @@ export function vendors(el) {
       <tbody>${groups.map(([v, list]) => html`<tr><th scope="row"><button class="eq" data-vendor="${v}">${v}</button></th>${[0, 1, 2].map(i => cell(v, list, i, v))}</tr>`)}
       <tr class="total"><th scope="row">All vendors</th>${[0, 1, 2].map(i => cell('All vendors', all, i, ''))}</tr></tbody></table></div></section>`;
   on(el, 'click', '[data-vendor]', (e, t) => toEquipment({ vendor: [t.dataset.vendor] }));
+  on(el, 'click', '[data-broadcast]', () => openBroadcast(app.vendor.size === 1 ? [...app.vendor][0] : ''));
   on(el, 'click', '[data-go]', (e, t) => toEquipment({ [levelKey(+t.dataset.go)]: [+t.dataset.s], ...(t.dataset.v ? { vendor: [t.dataset.v] } : {}) }));
 }
 

@@ -265,3 +265,11 @@ tbody > tr > :first-child { position: sticky; left: 0; z-index: 1; background: v
   .gantt-tools { flex-wrap: nowrap; overflow-x: auto; padding: 3px; } .gantt-tools > * { flex: none; } .gantt-tools .searchbox { width: 18rem; } .gantt-tools [data-cols], .gantt-tools .grow { display: none; }
 }
 @media print { .no-print > * { display: none !important; } .no-print #print-note { display: block !important; font-size: 1.5rem; text-align: center; margin-top: 30vh; color: #000; } }
+/* Upload area (Admin, Data) */
+.drop { display: grid; justify-items: center; gap: .35rem; margin-top: .8rem; padding: 1.3rem 1rem; border: 2px dashed var(--line-2); border-radius: var(--r); text-align: center; color: var(--soft); cursor: pointer; transition: border-color .15s, background-color .15s; }
+.drop b { color: var(--ink); } .drop .ic { width: 1.6rem; height: 1.6rem; } .drop:is(:hover, :focus-visible, .over) { border-color: var(--lavender); background: var(--raised); } .drop.busy { cursor: progress; opacity: .7; }
+/* Broadcast dialog and template */
+.dialog.wide { width: min(40rem, calc(100vw - 2rem)); }
+.bc-pick { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .8rem 1.2rem; align-items: end; } .bc-levels { display: flex; gap: 1rem; min-height: 2.25rem; align-items: center; }
+.dialog textarea, .controls textarea { font-weight: 400; min-height: 8rem; line-height: 1.45; resize: vertical; } .controls .wide { grid-column: 1 / -1; } .tags { display: flex; flex-wrap: wrap; gap: .3rem; font-weight: 400; } .tags code { padding: 0 .3rem; border-radius: 4px; background: var(--raised); font-size: .8125rem; }
+@media (max-width: 600px) { .bc-pick { grid-template-columns: minmax(0, 1fr); } }

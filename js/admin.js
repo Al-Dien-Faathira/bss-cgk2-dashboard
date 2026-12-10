@@ -43,10 +43,11 @@ export const warm = () => Promise.allSettled(Object.values(READS).flatMap(list =
 const HOW = { exact: 'Same ID', renamed: 'Renamed', review: 'Matched by room order', manual: 'Set by developer', removed: 'Not in the register', activity: 'Activity, not equipment' };
 
 export const dataPage = page('data', (el, [box, draft, snaps], again) => {
-  const sync = draft?.sample?.sync || app.model?.snap.sync, kind = { progress: 'Progress', activity: 'Daily activity', schedule: 'Schedule' };
+  const sync = draft?.sample?.sync || app.model?.snap.sync, kind = { progress: 'Work summary', schedule: 'Schedule' };
   const errors = draft ? draft.issues.filter(i => i.level === 'error').length : 0;
   el.innerHTML = html`<section class="card"><div class="section-head"><h2>Inbox</h2><span class="soft">Last sync ${stamp(box.lastSync)}${box.nextSync ? ', next ' + stamp(box.nextSync) : ''}</span><span class="grow"></span><a class="btn" href="${box.inboxUrl}" target="_blank" rel="noopener noreferrer">${icon('file')}Open Inbox folder</a><button class="btn primary" data-sync>Sync now</button></div>
-      ${box.files.length ? html`<div class="table-wrap"><table><thead><tr><th>File</th><th>Type</th><th>Uploaded</th><th>Status</th><th>Reason</th></tr></thead><tbody>${box.files.map(f => html`<tr><th scope="row">${f.name}</th><td>${kind[f.type] || 'Unrecognized'}</td><td>${stamp(f.uploaded)}</td><td>${f.status}</td><td>${f.reason}</td></tr>`)}</tbody></table></div>` : html`<p class="soft">The Inbox is empty. Upload a new Daily Cx Work Summary, Daily Cx Activity Plan or Cx Schedule workbook, then sync.</p>`}</section>
+      <label class="drop" data-drop tabindex="0">${icon('upload')}<b>Drop the Daily Cx Work Summary here, or choose a file</b><span>.xlsx, up to 15 MB. Daily activity is read from its “Daily Plan” sheet. A new Cx Schedule can be uploaded here too.</span><input type="file" accept=".xlsx" data-file hidden></label>
+      ${box.files.length ? html`<div class="table-wrap"><table><thead><tr><th>File</th><th>Type</th><th>Uploaded</th><th>Status</th><th>Reason</th></tr></thead><tbody>${box.files.map(f => html`<tr><th scope="row">${f.name}</th><td>${kind[f.type] || (f.status === 'Not used' ? 'Daily activity plan' : 'Unrecognized')}</td><td>${stamp(f.uploaded)}</td><td>${f.status}</td><td>${f.reason}</td></tr>`)}</tbody></table></div>` : html`<p class="soft">The Inbox is empty. Upload a new Daily Cx Work Summary, Daily Cx Activity Plan or Cx Schedule workbook, then sync.</p>`}</section>
     ${draft ? html`<section class="card"><div class="section-head"><h2>${errors ? 'This data can’t be published' : 'Review before publishing'}</h2><span class="soft">Synced ${stamp(draft.created)}</span></div>
       ${dl([['Data date', draft.dataDate ? day(draft.dataDate) : 'Not found'], ...draft.sources.map(s => [kind[s.type], s.name + (s.fresh ? ' (new)' : ' (unchanged)')])])}
       <div class="two"><div><h3>Changes from the published data</h3>${draft.changes.length ? html`<ul class="plain">${draft.changes.map(c => html`<li>${c}</li>`)}</ul>` : html`<p class="soft">No changes.</p>`}</div>
@@ -70,6 +71,26 @@ export const dataPage = page('data', (el, [box, draft, snaps], again) => {
     await again();
   });
   on(el, 'click', '[data-sync]', (e, b) => refreshSync(b, false));
+  const zone = $('[data-drop]', el), MB = 1048576;
+  const upload = async file => {
+    if (!file || zone.classList.contains('busy')) return;
+    if (!/\.xlsx$/i.test(file.name)) return toast('Choose an .xlsx workbook', 'error');
+    if (file.size > 15 * MB) return toast('The file must be smaller than 15 MB', 'error');
+    const note = $('b', zone), text = note.textContent;
+    zone.classList.add('busy'); note.textContent = `Uploading ${file.name}…`;
+    try {
+      const data = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => bad(new Error('The file could not be read')); r.readAsDataURL(file); });
+      const r = await send('uploadFile', { name: file.name, data });
+      toast(r.errors ? plural(r.errors, 'error') + ' found. See the review below.' : 'Uploaded. Review the data, then publish.', r.errors ? 'error' : 'success');
+      await again();
+    } catch (err) { toast(err.message, 'error'); }
+    if (zone.isConnected) { zone.classList.remove('busy'); note.textContent = text; }
+  };
+  zone.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('[data-file]', zone).click(); } });
+  $('[data-file]', zone).addEventListener('change', e => { upload(e.target.files[0]); e.target.value = ''; });
+  ['dragenter', 'dragover'].forEach(t => zone.addEventListener(t, e => { e.preventDefault(); zone.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(t => zone.addEventListener(t, e => { e.preventDefault(); zone.classList.remove('over'); }));
+  zone.addEventListener('drop', e => upload(e.dataTransfer.files[0]));
   on(el, 'click', '[data-rebuild]', (e, b) => refreshSync(b, true));
   on(el, 'change', '[data-reviewed]', (e, c) => { $('[data-publish]', el).disabled = !c.checked; });
   on(el, 'click', '[data-publish]', async (e, b) => {
@@ -158,7 +179,7 @@ export const logPage = page('log', (el, [first]) => {
 const FIELDS = {
   Project: [['location', 'Project location'], ['data_date', 'Data date override', 'date', 'Leave empty to use the date in the workbook'], ['announcement', 'Announcement for all users', 'area']],
   Schedule: [['tolerance', 'On schedule tolerance (%)', 'number'], ['workdays', 'Working days', [[5, 'Monday to Friday'], [6, 'Monday to Saturday'], [7, 'Every day']]], ['holidays', 'Holidays', 'area', 'Dates like 2026-12-25, separated by commas']],
-  Workbooks: [['progress_keyword', 'Progress file name contains'], ['activity_keyword', 'Daily activity file name contains'], ['schedule_keyword', 'Schedule file name contains'], ['schedule_group', 'Schedule group pattern'], ['level_pattern', 'Cx level pattern'], ['sync_minutes', 'Automatic sync', [[0, 'Off'], [30, 'Every 30 minutes'], [60, 'Every 60 minutes']]]],
+  Workbooks: [['progress_keyword', 'Progress file name contains'], ['schedule_keyword', 'Schedule file name contains'], ['schedule_group', 'Schedule group pattern'], ['level_pattern', 'Cx level pattern'], ['sync_minutes', 'Automatic sync', [[0, 'Off'], [30, 'Every 30 minutes'], [60, 'Every 60 minutes']]]],
   Storage: [['retention_days', 'Keep snapshots (days)', 'number'], ['log_days', 'Keep activity log (days)', 'number'], ['trash_old_files', 'Trash old files', 'bool', 'Moves the old workbooks to the trash after publishing']],
   'Sign-in': [['idle_minutes', 'Inactivity limit (minutes)', 'number'], ['session_hours', 'Longest session (hours)', 'number'], ['password_min', 'Password length (minimum)', 'number'], ['login_attempts', 'Attempts before lockout', 'number'], ['lockout_minutes', 'Lockout (minutes)', 'number'], ['maintenance', 'Maintenance mode', 'bool', 'Only developers can sign in']],
   Protection: [['anti_copy', 'Block copying', 'bool'], ['block_print', 'Block printing', 'bool']]
