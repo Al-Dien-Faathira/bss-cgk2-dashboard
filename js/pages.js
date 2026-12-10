@@ -190,7 +190,7 @@ const edge = (pick, dates) => { const list = dates.filter(d => d !== null && d !
 /** Buttons that show one Cx level of a table. -1 is all levels. */
 const levelButtons = now => html`<div class="seg" role="group" aria-label="Cx level">${[-1, 0, 1, 2].map(l => html`<button ${l < 0 ? '' : html`class="lv${l + 1}"`} data-level="${l}" aria-pressed="${l === now}" data-tip="${CX_INFO[l] || 'All Cx levels'}">${LEVELS[l] || 'All'}</button>`)}</div>`;
 
-/* ---------- Daily activity: everything here comes from the newest "Daily Plan" sheet of the Work Summary ---------- */
+/* ---------- Daily activity: everything here comes from the "Daily Plan" sheet of the Activity Plan ---------- */
 let dailyLevel = -1; // stays on the chosen level while the filters change
 export function daily(el) {
   const m = app.model;
@@ -207,7 +207,7 @@ export function daily(el) {
   el.innerHTML = html`<div class="day-nav"><button class="btn" data-day="1">${icon('left')}Previous</button><h2>${day(date)}</h2><button class="btn" data-day="-1">Next${icon('right')}</button></div>
     <dl class="tiles"></dl><section class="card" id="t"></section>`;
   const t = table($('#t', el), {
-    id: 'daily', headerFilters: true, rows: () => rows.filter(r => inScope(r.e) && (dailyLevel < 0 || r.l === dailyLevel)), onRows: tiles, tools: levelButtons(dailyLevel), unit: 'activities', source: 'progress', label: 'Daily activity',
+    id: 'daily', headerFilters: true, rows: () => rows.filter(r => inScope(r.e) && (dailyLevel < 0 || r.l === dailyLevel)), onRows: tiles, tools: levelButtons(dailyLevel), unit: 'activities', source: 'activity', label: 'Daily activity',
     emptyTitle: 'No activities planned', emptyText: 'The daily plan has no rows for this selection.', groups, search: r => [r.e.id, r.e.desc, r.e.vendor, r.e.type].join(' '),
     legend: html`<span><b>Carry over</b> planned finish has passed</span><span><b>Planned today</b> the plan window includes this day</span><span><b>Due today</b> planned finish is this day</span><span><b>EOD</b> status reported at end of day</span>`,
     groupClass: list => 'lv' + (list[0].l + 1) + (dailyLevel < 0 ? '' : ' tint'),
