@@ -9,6 +9,8 @@ import { settingsPage } from './settings.js';
 const VERSION = 'V.1.0';
 const CONFIDENTIAL = 'CONFIDENTIAL — For authorized project personnel only. Do not distribute.';
 const admin = name => async el => (await import('./admin.js'))[name](el);
+// three.js is large, so the 3D page loads only when it is opened.
+const building = async (el, p) => (await import('./building3d.js')).building3d(el, p);
 
 // key: [menu title, icon, page, needs published data]
 const PAGES = {
@@ -16,10 +18,13 @@ const PAGES = {
   'schedule/overview': ['Overview', 'overview', pages.overview, 1], 'schedule/timeline': ['Timeline', 'timeline', timeline, 1],
   daily: ['Daily activity', 'daily', pages.daily, 1], overall: ['Overall status', 'status', pages.overall, 1], vendors: ['Vendor status', 'vendor', pages.vendors, 1],
   scurve: ['S-curve', 'scurve', pages.scurve, 1], equipment: ['Equipment ID', 'equipment', pages.equipment, 1], issues: ['Issue log', 'issue', pages.issues, 0],
+  building: ['3D Building', 'building', building, 0],
   settings: ['Settings', 'settings', settingsPage, 0],
   'admin/data': ['Data', 'file', admin('dataPage'), 0], 'admin/users': ['Users', 'user', admin('usersPage'), 0], 'admin/log': ['Activity log', 'clock', admin('logPage'), 0], 'admin/system': ['System settings', 'settings', admin('systemPage'), 0]
 };
 const GROUPS = { schedule: ['Cx schedule', 'schedule'], admin: ['Admin', 'admin'] };
+// The commissioning reports sit together in one menu folder.
+const PROGRESS = ['summary', 'schedule/overview', 'schedule/timeline', 'daily', 'overall', 'vendors', 'scurve', 'equipment', 'issues'];
 const allowed = key => Object.hasOwn(PAGES, key) && (!key.startsWith('admin/') || app.user.role === 'developer');
 const logos = () => html`<span class="logos"><img class="de" src="assets/logo-de.png" alt="Digital Edge"><img class="on-light" src="assets/logo-cta.png" alt="Commtech Asia"><img class="on-dark" src="assets/logo-cta-white.png" alt="Commtech Asia"></span>`;
 app.landingPages = () => Object.keys(PAGES).filter(k => !k.startsWith('admin/')).map(k => [k, (k.startsWith('schedule/') ? 'Cx schedule: ' : '') + PAGES[k][0]]);
@@ -152,17 +157,21 @@ app.open = load;
 
 /* ---------- Page frame ---------- */
 function menu() {
-  const keys = Object.keys(PAGES).filter(allowed), done = new Set();
+  const keys = Object.keys(PAGES).filter(allowed);
   const link = k => html`<a href="#/${k}" data-page="${k}" data-tip="${PAGES[k][0]}">${icon(PAGES[k][1])}<span>${PAGES[k][0]}</span></a>`;
   const group = (g, title, ic, items) => html`<div class="nav-group" data-group="${g}"><button aria-expanded="false" data-tip="${title}">${icon(ic)}<span>${title}</span>${icon('down', 'caret')}</button><div class="sub"><div>${items}</div></div></div>`;
-  return keys.map(k => {
-    const [g, sub] = k.split('/');
-    if (k === 'settings') return html`${group('links', 'Project links', 'links', '')}${link(k)}`;
-    if (!sub) return link(k);
-    if (done.has(g)) return '';
-    done.add(g);
-    return group(g, ...GROUPS[g], keys.filter(x => x.startsWith(g + '/')).map(link));
-  });
+  const items = list => {
+    const done = new Set();
+    return list.map(k => {
+      const [g, sub] = k.split('/');
+      if (k === 'settings') return html`${group('links', 'Project links', 'links', '')}${link(k)}`;
+      if (!sub) return link(k);
+      if (done.has(g)) return '';
+      done.add(g);
+      return group(g, ...GROUPS[g], list.filter(x => x.startsWith(g + '/')).map(link));
+    });
+  };
+  return html`${group('progress', 'Cx Progress', 'progress', items(keys.filter(k => PROGRESS.includes(k))))}${items(keys.filter(k => !PROGRESS.includes(k)))}`;
 }
 
 /** Project links open directly from the menu, in a new tab. */
@@ -288,8 +297,8 @@ function render(keep) {
     main.innerHTML = html`<div class="page-head"><h1>${tabs ? tabs[0] : title}</h1>${tabs ? html`<div class="tabs">${Object.keys(PAGES).filter(k => k.startsWith(group + '/')).map(k => html`<a href="#/${k}" ${k === key ? html`aria-current="page"` : ''}>${PAGES[k][0]}</a>`)}</div>` : ''}</div>`;
     main.append(el);
     $$('[data-page]').forEach(a => { if (a.dataset.page === key || (a.closest('.bottom') && a.dataset.page.split('/')[0] === group)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-    const g = $(`.nav-group[data-group="${group}"]`);
-    if (g) { g.classList.add('open'); $('button', g).setAttribute('aria-expanded', 'true'); }
+    // Open every folder that holds the current page.
+    for (let g = $(`.menu a[data-page="${key}"]`)?.closest('.nav-group'); g; g = g.parentElement.closest('.nav-group')) { g.classList.add('open'); $('button', g).setAttribute('aria-expanded', 'true'); }
     if (needsData && !app.model) {
       const dev = app.user.role === 'developer';
       el.innerHTML = html`<section class="card">${emptyState('No data has been published yet', dev ? 'Upload the workbooks to the Inbox, then sync, review and publish them.' : 'The dashboard fills in after the first data set is published.', dev ? html`<a class="btn primary" href="#/admin/data">Open Admin, Data</a>` : '')}</section>`;
@@ -402,7 +411,7 @@ document.addEventListener('keydown', e => {
 /* ---------- Product tour ---------- */
 async function tour() {
   const steps = [
-    [innerWidth < 760 ? '.bottom' : '.menu', 'Menus', 'Every report has its own menu. Cx schedule has two pages: Overview and Timeline.'],
+    [innerWidth < 760 ? '.bottom' : '.menu', 'Menus', 'Cx Progress holds every commissioning report. Cx schedule inside it has two pages: Overview and Timeline. 3D Building shows the building and its equipment.'],
     ['.search', 'Search', 'Find equipment, vendors and activities from anywhere. Press / to start typing.'],
     ['.context', 'Data date', 'See which day the data is from, or open an earlier day.'],
     ['.filters', 'Filters', 'Show one discipline or vendor. The choice applies to every menu.'],

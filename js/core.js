@@ -106,7 +106,9 @@ const P = {
   out: 'M8 3H4v14h4M9 10h8M14 7l3 3-3 3', down: 'M5 8l5 5 5-5', right: 'M8 5l5 5-5 5', left: 'M12 5l-5 5 5 5', close: 'M5 5l10 10M15 5L5 15', filter: 'M3 4h14l-5.5 6.5V16l-3 1v-6.5z',
   columns: 'M3 4h14v12H3zM8 4v12M12.5 4v12', file: 'M5 2h7l4 4v12H5zM12 2v4h4', upload: 'M10 13V3M6 7l4-4 4 4M4 13v4h12v-4', send: 'M3 10l14-7-5 14-2.5-5.5zM9.5 11.5L17 3', info: 'M10 2.5a7.5 7.5 0 100 15 7.5 7.5 0 000-15zM10 9v5M10 6.3v.2', check: 'M4 10.5l4 4 8-9',
   refresh: 'M16 6a7 7 0 10.8 6M16.5 2.5v4h-4', plus: 'M10 4v12M4 10h12', more: 'M5 10h.1M10 10h.1M15 10h.1', clock: 'M10 2.5a7.5 7.5 0 100 15 7.5 7.5 0 000-15zM10 6v4l3 2',
-  pin: 'M10 18s-6-5.5-6-10a6 6 0 0112 0c0 4.5-6 10-6 10zM10 6a2 2 0 100 4 2 2 0 000-4z', target: 'M10 3v14M3 10h4M13 10h4M10 7a3 3 0 100 6 3 3 0 000-6z'
+  pin: 'M10 18s-6-5.5-6-10a6 6 0 0112 0c0 4.5-6 10-6 10zM10 6a2 2 0 100 4 2 2 0 000-4z', target: 'M10 3v14M3 10h4M13 10h4M10 7a3 3 0 100 6 3 3 0 000-6z',
+  progress: 'M3 5h5l2 2h7v9H3zM7 13l2-2 2 1.5L14 9', building: 'M10 2.5l7 3.5v8l-7 3.5-7-3.5v-8zM3 6l7 3.5L17 6M10 9.5v8', minus: 'M4 10h12',
+  fit: 'M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4', top: 'M10 3l7 3.5-7 3.5-7-3.5zM3 10.5l7 3.5 7-3.5M3 14l7 3.5 7-3.5'
 };
 export const icon = (name, cls = '') => html`<svg class="ic ${cls}" viewBox="0 0 20 20" aria-hidden="true"><path d="${P[name] || ''}"/></svg>`;
 
