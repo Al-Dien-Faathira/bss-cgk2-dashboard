@@ -2282,7 +2282,7 @@ function setCut(k) { ui.querySelectorAll('[data-c]').forEach((b) => b.classList.
 ui.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => { setCut(b.dataset.c); if (b.dataset.c === 'H') goView({ az: -8, el: 14, dist: 0.95, target: [15, 3.5, 9] }); if (b.dataset.c === 'R') goView({ az: 8, el: 10, dist: 0.2, target: [-9.7, 2.6, 5.9] }) })
 $('#sCut').oninput = (e) => { lab.o.cut.offset = Number(e.target.value) }
 $('#bX').onclick = () => { lab.toggle('xray'); syncDisp() }; $('#bL').onclick = () => { lab.toggle('labels'); syncDisp() }
-const vis = (re, b) => { const on = !b.classList.contains('act'); b.classList.toggle('act', on); lab.parts.forEach((p) => { if (re.test(p.name)) p.obj.visible = on }) }
+const vis = (re, b) => { const on = !b.classList.contains('act'); b.classList.toggle('act', on); lab.parts.forEach((p) => { if (re.test(p.name)) p.obj.traverse((m) => m.layers.set(on ? 0 : 9)) }) }
 $('#bRk').onclick = (e) => vis(/racks|containment|Containment|Electrical boards|Ceiling grid/, e.target); $('#bWl').onclick = (e) => vis(/^Walls/, e.target)
 $('#bFl').onclick = (e) => { SHOW.fx = SHOW.fx ? 0 : 1; e.target.classList.toggle('act', !!SHOW.fx) }
 function syncDisp() { $('#bX').classList.toggle('act', lab.target.xray > 0.5); $('#bL').classList.toggle('act', lab.target.labels > 0.5) }
