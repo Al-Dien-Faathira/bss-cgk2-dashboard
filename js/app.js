@@ -25,6 +25,12 @@ const PAGES = {
 const GROUPS = { schedule: ['Cx schedule', 'schedule'], admin: ['Admin', 'admin'] };
 // The commissioning reports sit together in one menu folder.
 const PROGRESS = ['summary', 'schedule/overview', 'schedule/timeline', 'daily', 'overall', 'vendors', 'scurve', 'equipment', 'issues'];
+// Equipment simulations are standalone pages in equipment-simulation/; they open in a new tab.
+const SIMULATIONS = [
+  ['mech', 'Mechanical', 'mech', [['CDU 650 kW', 'equipment-simulation/mechanical/CDU-650kW-SoO.html'], ['Hybrid Cooling Tower', 'equipment-simulation/mechanical/HCT-HXV3-SoO.html']]],
+  ['elec', 'Electrical', 'elec', []],
+  ['fire', 'Fire', 'fire', [['Pre-Action Valve', 'equipment-simulation/fire/PreAction-SoO.html']]]
+];
 const allowed = key => Object.hasOwn(PAGES, key) && (!key.startsWith('admin/') || app.user.role === 'developer');
 const logos = () => html`<span class="logos"><img class="de" src="assets/logo-de.png" alt="Digital Edge"><img class="on-light" src="assets/logo-cta.png" alt="Commtech Asia"><img class="on-dark" src="assets/logo-cta-white.png" alt="Commtech Asia"></span>`;
 app.landingPages = () => Object.keys(PAGES).filter(k => !k.startsWith('admin/')).map(k => [k, (k.startsWith('schedule/') ? 'Cx schedule: ' : '') + PAGES[k][0]]);
@@ -171,7 +177,10 @@ function menu() {
       return group(g, ...GROUPS[g], list.filter(x => x.startsWith(g + '/')).map(link));
     });
   };
-  return html`${group('progress', 'Cx Progress', 'progress', items(keys.filter(k => PROGRESS.includes(k))))}${items(keys.filter(k => !PROGRESS.includes(k)))}`;
+  const sim = (name, url) => html`<a href="${url}" target="_blank" rel="noopener" data-tip="${name}: open in a new tab">${icon('sim')}<span>${name}</span></a>`;
+  const sims = group('sim', 'Equipment Simulation', 'sim', SIMULATIONS.map(([g, title, ic, list]) => group('sim-' + g, title, ic,
+    list.length ? list.map(([n, u]) => sim(n, u)) : html`<a aria-disabled="true" data-tip="${title}: no simulation yet">${icon(ic)}<span>No simulation yet</span></a>`)));
+  return html`${group('progress', 'Cx Progress', 'progress', items(keys.filter(k => PROGRESS.includes(k))))}${sims}${items(keys.filter(k => !PROGRESS.includes(k)))}`;
 }
 
 /** Project links open directly from the menu, in a new tab. */
@@ -411,7 +420,7 @@ document.addEventListener('keydown', e => {
 /* ---------- Product tour ---------- */
 async function tour() {
   const steps = [
-    [innerWidth < 760 ? '.bottom' : '.menu', 'Menus', 'Cx Progress holds every commissioning report. Cx schedule inside it has two pages: Overview and Timeline. 3D Building shows the building and its equipment.'],
+    [innerWidth < 760 ? '.bottom' : '.menu', 'Menus', 'Cx Progress holds every commissioning report. Cx schedule inside it has two pages: Overview and Timeline. Equipment Simulation opens interactive equipment animations in a new tab. 3D Building shows the building and its equipment.'],
     ['.search', 'Search', 'Find equipment, vendors and activities from anywhere. Press / to start typing.'],
     ['.context', 'Data date', 'See which day the data is from, or open an earlier day.'],
     ['.filters', 'Filters', 'Show one discipline or vendor. The choice applies to every menu.'],
