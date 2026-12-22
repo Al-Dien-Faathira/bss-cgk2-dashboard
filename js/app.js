@@ -177,9 +177,9 @@ function menu() {
       return group(g, ...GROUPS[g], list.filter(x => x.startsWith(g + '/')).map(link));
     });
   };
-  const sim = (name, url) => html`<a href="${url}" target="_blank" rel="noopener" data-tip="${name}: open in a new tab">${icon('sim')}<span>${name}</span></a>`;
+  const sim = (name, url) => html`<a href="${url}" target="_blank" rel="noopener" data-tip="${name}: open in a new tab"><span>${name}</span></a>`;
   const sims = group('sim', 'Equipment Simulation', 'sim', SIMULATIONS.map(([g, title, ic, list]) => group('sim-' + g, title, ic,
-    list.length ? list.map(([n, u]) => sim(n, u)) : html`<a aria-disabled="true" data-tip="${title}: no simulation yet">${icon(ic)}<span>No simulation yet</span></a>`)));
+    list.length ? list.map(([n, u]) => sim(n, u)) : html`<a aria-disabled="true" data-tip="${title}: no simulation yet"><span>No simulation yet</span></a>`)));
   return html`${group('progress', 'Cx Progress', 'progress', items(keys.filter(k => PROGRESS.includes(k))))}${sims}${items(keys.filter(k => !PROGRESS.includes(k)))}`;
 }
 
