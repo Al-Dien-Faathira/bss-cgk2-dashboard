@@ -1948,10 +1948,77 @@ const FIRE = [{ k: 0, at: [11.8, 1.7, 9.05], n: 'Data Hall 03, hot aisle pod 2',
 
 // ------------------------------------------------------------------ 5. state and solver
 const ATM = 14.7, SET_N2 = 40, LOW_N2 = 10, PILOT = 15, K115 = 115, KV = 950, VTANK = 0.5
-const COUNT = 120                                            // s, investigation time, flow chart
-function freshPac(k) { return { m: (SET_N2 + ATM) * NET[k].V, fill: 0, ch: 10.5, o: 0, lat: false, cmd: false, sol: false, lms: false, bfv1: true, bfv2: true, test: false, drain: false, Q: 0, fsT: 0, fs: false, heads: [], low: false, aamd: 'maintenance', disch: 0 } }
+// ---- timer table; SoO GAIA-OIC-CGK2-RFA-SOO-MEP-FIRE-0002
+const TDEF = [
+  { k: 'inv', n: 'Investigation countdown', v: 120, u: 's', lo: 5, hi: 900, src: 'SoO §6 flow chart', end: 'at 0: signal to FACP, stage 3. "No" stops it and resets the panels' },
+  { k: 'comp', n: 'N2 tank refill to 80 psi', v: 6, u: 'min', lo: 1, hi: 60, src: 'SoO §4.1.1 F', end: 'limit: the tank must reach 80 psi within this time', lim: true },
+  { k: 'fill', n: 'Dry pipe filling to 40 psi', v: 30, u: 'min', lo: 1, hi: 240, src: 'SoO §4.1.2, NFPA', end: 'limit: 40 psi within this time, then AAMD to maintenance', lim: true },
+  { k: 'fsw', n: 'Flow switch retard', v: 1.5, u: 's', lo: 0, hi: 90, src: 'assumed', end: 'flow switch alarm, evacuation on all floors' },
+  { k: 'pumpD', n: 'Pressure below 10 bar, pump start delay', v: 2, u: 's', lo: 0, hi: 60, src: 'assumed', end: 'the fire pump starts' },
+  { k: 'pumpR', n: 'Fire pump run up', v: 4, u: 's', lo: 0, hi: 60, src: 'assumed', end: 'pump at rated pressure' },
+  { k: 'valve', n: 'Pre-action valve travel', v: 1.2, u: 's', lo: 0.2, hi: 30, src: 'assumed', end: 'valve fully open' },
+  { k: 'drH', n: 'Drain time, data hall pipe', v: 120, u: 's', lo: 10, hi: 7200, src: 'assumed', end: 'pipe empty' },
+  { k: 'drE', n: 'Drain time, electrical room pipe', v: 40, u: 's', lo: 10, hi: 7200, src: 'assumed', end: 'pipe empty' },
+  { k: 'bat', n: 'Panel battery on mains loss', v: 24, u: 'h', lo: 0.05, hi: 96, src: 'assumed', end: 'panels without power, only the manual release works' },
+]
+// ---- timers: one table (TDEF) drives the solver, the Running timers panel and the Timers tab
+// TDEF row: k, n name, v default, u unit, lo, hi, src SoO section or 'assumed', end what happens at the end, lim true = a limit, not a delay
+const TMUL = { s: 1, min: 60, h: 3600, days: 86400 }
+const TBY = Object.fromEntries(TDEF.map((d) => [d.k, d])), TP = Object.fromEntries(TDEF.map((d) => [d.k, d.v]))
+const tv = (k) => TP[k] * TMUL[TBY[k].u]
+const mk = (k, ...clear) => { S.mk[k] = S.t; clear.forEach((c) => delete S.mk[c]) }
+const since = (a, b) => S.mk[a] !== undefined && S.mk[b] !== undefined && S.mk[b] >= S.mk[a] ? S.mk[b] - S.mk[a] : null
+const TT = (k, el, label, total) => ({ k, el, label: label || TBY[k].n, total: total ?? tv(k) })
+const p2 = (v) => String(Math.floor(v)).padStart(2, '0')
+const durT = (s, tot) => tot < 600 ? fmt(s, tot < 20 ? 1 : 0) : tot < 7200 ? `${p2(s / 60)}:${p2(s % 60)}` : `${Math.floor(s / 3600)}:${p2(s / 60 % 60)}:${p2(s % 60)}`
+const durU = (tot) => tot < 600 ? 's' : tot < 7200 ? 'min' : 'h'
+const srcT = (d) => d.src === 'assumed' ? '<em>assumed</em>' : d.src
+// the clock stands still while a finished step is held for reading; any operator action releases it
+const frozen = () => SEQ.i >= 0 && !SEQ.thaw && (SEQ.phase === 'hold' || SEQ.phase === 'wait')
+const tmC = {}
+const tmSet = (id, h) => { if (tmC[id] !== h) { tmC[id] = h; $(id).innerHTML = h } }
+function tmHud() {
+  const L = timers()
+  tmSet('#tmr', (frozen() ? '<div class="tmhold">Clock held while you read this step</div>' : '') + (L.map((t) => { const d = TBY[t.k], over = d.lim && t.el > t.total, a = d.lim ? t.el : Math.min(t.el, t.total)
+    return `<div class="tmr${over ? ' over' : ''}"><div><span>${t.label}</span><b>${durT(a, t.total)} / ${durT(t.total, t.total)} ${durU(t.total)}</b></div><i><u style="width:${(clamp(a / Math.max(t.total, 0.01)) * 100).toFixed(1)}%"></u></i><small>${srcT(d)} · ${d.end}</small></div>` }).join('') || '<div class="tmnone">No timer runs.</div>') + timerNotes().map((q) => `<div class="tmnone">${q}</div>`).join(''))
+  if ($('#tab-tim').style.display !== 'none') tmSet('#tmev', events().map(([l, soo, v]) => `<tr><td>${l}</td><td>${soo || 'not given'}</td><td><b>${v === null ? '–' : v < 600 ? `${fmt(v, v < 20 ? 1 : 0)} s` : `${durT(v, 700)} min`}</b></td></tr>`).join(''))
+}
+function tmRows() {
+  $('#tmdef').innerHTML = TDEF.map((d) => `<div class="tdef"><div><b>${d.n}</b><span>${srcT(d)}</span></div><small>${d.end}</small><div class="v"><input type="number" data-tk="${d.k}" value="${TP[d.k]}" min="${d.lo}" max="${d.hi}" step="any" aria-label="${d.n}"><span>${d.u}</span>${TP[d.k] !== d.v ? `<button data-tr="${d.k}">Reset to ${d.v}</button>` : ''}</div></div>`).join('')
+}
+function tmInit() {
+  const css = document.createElement('style'); css.textContent = `.tmr{font-size:11.5px;margin-bottom:8px}.tmr div{display:flex;justify-content:space-between;gap:8px}.tmr b{font:500 11px 'JetBrains Mono',monospace;white-space:nowrap}.tmr i{display:block;height:4px;border-radius:2px;background:var(--ui-line);margin:3px 0 2px;overflow:hidden}.tmr i u{display:block;height:100%;background:#24539f}.tmr.over i u{background:var(--bad)}.tmr.over b{color:var(--bad)}.tmr small,.tdef small{display:block;font-size:10.5px;line-height:1.35;color:var(--ui-mute)}#tmr{min-height:62px}#tmr em,.tdef em{font-style:normal;color:#86590a}.tmnone{font-size:11.5px;color:var(--ui-mute);line-height:1.5}.tmhold{font-size:11px;color:#24539f;margin-bottom:5px}
+.tdef{padding:8px 0;border-bottom:1px solid var(--ui-line)}.tdef>div:first-child{display:flex;justify-content:space-between;gap:8px;font-size:12px}.tdef b{font-weight:500}.tdef>div:first-child span{font-size:10.5px;color:var(--ui-mute);white-space:nowrap}.tdef .v{display:flex;align-items:center;gap:6px;margin-top:4px;font-size:11.5px}.tdef input{width:74px;padding:3px 6px;border:1px solid var(--ui-line);border-radius:5px;font:500 11.5px 'JetBrains Mono',monospace;background:#fff;color:inherit}.tdef button{padding:3px 7px;font-size:11px}
+.tmev{width:100%;border-collapse:collapse;font-size:11.5px}.tmev th{text-align:left;font-weight:500;color:var(--ui-mute);font-size:10.5px}.tmev td{padding:4px 4px 4px 0;border-top:1px solid var(--ui-line);vertical-align:top}.tmev td:nth-child(n+2),.tmev th:nth-child(n+2){text-align:right;white-space:nowrap;padding-left:8px}.tmev b{font-weight:500;font-family:'JetBrains Mono',monospace}`; document.head.appendChild(css)
+  $('#tab-tim').innerHTML = `<h4 style="margin-top:4px">Event times</h4><table class="tmev"><thead><tr><th>Event</th><th>SoO</th><th>Simulated</th></tr></thead><tbody id="tmev"></tbody></table><p class="note">Counted on the simulation clock from the last trigger. These are simulation results, not test data.</p><h4>All timers</h4><p class="note">The source is shown for each timer. <span style="color:#86590a">Assumed</span> means that the documents give no value. A change acts at once.</p><div id="tmdef"></div><div class="seqctl" style="margin-top:10px"><button id="tmAll" class="grow">Reset all timers to default</button></div>`
+  tmRows()
+  $('#tmdef').onchange = (e) => { const k = e.target.dataset.tk; if (!k) return; const d = TBY[k], v = Number(e.target.value); if (e.target.value !== '' && Number.isFinite(v)) { TP[k] = clamp(v, d.lo, d.hi); log(`Timer changed: ${d.n} = ${TP[k]} ${d.u} (default ${d.v} ${d.u})`, 'fx') } tmRows() }
+  $('#tmdef').onclick = (e) => { const k = e.target.dataset.tr; if (k) { TP[k] = TBY[k].v; tmRows() } }
+  $('#tmAll').onclick = () => { TDEF.forEach((d) => { TP[d.k] = d.v }); tmRows(); log('All timers back to default', 'ok') }
+  const thaw = (e) => { if (e.target.closest && e.target.closest('#right, #card, #tab-fail')) SEQ.thaw = true }
+  document.addEventListener('click', thaw, true); document.addEventListener('input', thaw, true)
+}
+
+function timers() {
+  const L = [], z = S.zone, p = S.pac[z], sp = S.sup
+  if (S.cd !== null && !S.cdDone) L.push(TT('inv', S.cdT))
+  if (p.fsT > 0 && !p.fs) L.push(TT('fsw', p.fsT))
+  if (sp.low > 0 && !sp.pump && !S.fail.pump) L.push(TT('pumpD', sp.low)); if (sp.pump && sp.pt < tv('pumpR')) L.push(TT('pumpR', sp.pt))
+  if (p.o > 0 && p.o < 1 && p.lat) L.push(TT('valve', p.o * tv('valve')))
+  if (p.drain && p.fill > 0) { const k = z === 2 ? 'drE' : 'drH'; L.push(TT(k, (1 - p.fill) * tv(k))) }
+  if (p.aamd === 'fill' && p.fillT > 0 && !p.fillOk) L.push(TT('fill', p.fillT))
+  if (S.ng.comp && !S.ng.byp) L.push(TT('comp', S.ng.ct))
+  if (S.fail.mains) L.push(TT('bat', (1 - S.bat / 100) * tv('bat')))
+  return L
+}
+const timerNotes = () => S.cdDone ? ['Investigation time is over: stage 3 signal sent'] : []
+const events = () => { const m = S.mark, d = (a, b) => m[a] !== undefined && m[b] !== undefined && m[b] >= m[a] ? m[b] - m[a] : null; return [
+  ['Second detector to stage 3 signal', '120 s', d('st2', 'cd0')], ['N2 tank 60 to 80 psi', '≤ 6 min', d('compS', 'compE')], ['Dry pipe filled to 40 psi', '≤ 30 min', d('fillS', 'fillE')],
+  ['First to second detector', '', d('st1', 'st2')], ['Sprinkler broken to 10 psi', '', d('head', `low${S.zone}`)], ['Solenoid to valve opening', '', d('sol', 'open')], ['Valve open to water at the sprinkler', '', d('open', 'water')], ['Sprinkler broken to water', '', d('head', 'water')], ['Pressure below 10 bar to fire pump', '', d('lowP', 'pump')],
+] }
+function freshPac(k) { return { m: (SET_N2 + ATM) * NET[k].V, fill: 0, ch: 10.5, o: 0, lat: false, cmd: false, sol: false, lms: false, bfv1: true, bfv2: true, test: false, drain: false, Q: 0, fsT: 0, fs: false, heads: [], low: false, aamd: 'maintenance', disch: 0, fillT: 0, fillOk: false } }
 function freshState(old) {
-  return { t: 0, zone: old ? old.zone : 0, fire: { on: false, t: 0, Q: 0, sup: 0, out: false }, det: {}, smoke: {}, cd: null, resp: null, cdDone: false, pac: [0, 1, 2].map(freshPac), ng: { P: 62.5, comp: false, byp: false, pur: 98 }, sup: { P: 10.5, pump: false, pt: 0, Q: 0 }, bat: 100, HT: {}, ev: {}, mark: {}, fail: old ? { ...old.fail } : {} }
+  return { t: 0, zone: old ? old.zone : 0, fire: { on: false, t: 0, Q: 0, sup: 0, out: false }, det: {}, smoke: {}, cd: null, cdT: 0, resp: null, cdDone: false, pac: [0, 1, 2].map(freshPac), ng: { P: 62.5, comp: false, ct: 0, byp: false, pur: 98 }, sup: { P: 10.5, pump: false, pt: 0, Q: 0 }, bat: 100, HT: {}, ev: {}, mark: {}, fail: old ? { ...old.fail } : {} }
 }
 let S = freshState()
 const SIM = { speed: 1 }, LOG = []
@@ -1985,22 +2052,24 @@ function step(dt) {
   for (const q of NEAR[z]) { const T = S.HT[q.i] ?? 27, Tg = gasT(f.Q, F.H, q.r); S.HT[q.i] = T + (Tg - T) * (1 - Math.exp(-dt * Math.sqrt(gasU(f.Q, F.H, q.r)) / 80)); if (S.HT[q.i] > q.h.rate && !P0.heads.includes(q.i)) breakHead(q.i, `Bulb ${q.h.rate} °C bursts`) }
   for (const i in S.smoke) if (!S.det[i]) S.det[i] = S.t
   // battery, nitrogen generator (SoO 4.1)
-  if (S.fail.mains) S.bat = Math.max(0, S.bat - dt / 864); else S.bat = Math.min(100, S.bat + dt / 400)
+  if (S.fail.mains) S.bat = Math.max(0, S.bat - dt * 100 / tv('bat')); else S.bat = Math.min(100, S.bat + dt / 400)
   const g = S.ng
   const canRun = !S.fail.comp && !S.fail.mains
-  if (g.comp && (g.P >= 80 || !canRun)) { g.comp = false; if (canRun) log('N2 tank 80 psi: compressor stops', '') }
-  if (!g.comp && g.P <= 60 && canRun) { g.comp = true; log('N2 tank 60 psi: compressor starts (SoO 4.1)', 'ok') }
+  if (g.comp && (g.P >= 80 || !canRun)) { g.comp = false; if (canRun) S.mark.compE = S.t; if (canRun) log('N2 tank 80 psi: compressor stops', '') }
+  if (!g.comp && g.P <= 60 && canRun) { g.comp = true; g.ct = 0; S.mark.compS = S.t; delete S.mark.compE; log('N2 tank 60 psi: compressor starts (SoO 4.1)', 'ok') }
   if (!g.byp && g.P < 55) { g.byp = true; log('N2 tank below 55 psi: Bypass Mode, amber LED', 'no') }
   if (g.byp && g.P > 62 && S.pac.every((p) => p.aamd !== 'fill')) { g.byp = false; log('Bypass valve back: generator in nitrogen mode', 'ok') }
+  if (g.byp) { g.ct = 0; delete S.mark.compS } else if (g.comp) g.ct += dt
   g.P += (g.comp ? (g.byp ? 0.36 : 0.222) : 0) * dt - (g.P > 5 ? 0.012 * dt : 0)
   g.pur = approach(g.pur, g.byp ? 90 : 98, g.byp ? 0.003 : 0.008, dt)
   // supply
   const Qt = S.pac.reduce((a, p) => a + p.Q, 0), sp = S.sup; sp.Q = Qt
-  const run = sp.pump && sp.pt > 4
+  const run = sp.pump && sp.pt > tv('pumpR')
   const Pw = run ? 12 - 1.3 * (Qt / 3000) ** 2 : 10.5 - 3.4 * (Qt / 3000) ** 2
   sp.P = approach(sp.P, Pw, 3, dt)
-  sp.low = sp.P < 10 ? (sp.low || 0) + dt : 0
-  if (sp.low > 2 && !sp.pump && !S.fail.pump) { sp.pump = true; sp.pt = 0; S.mark.pump = S.t; log('Pipe pressure below 10 bar: fire pump starts, signal to FACP guard house, FACP FCC, BMS', 'bad') }
+  sp.low = sp.P < 10 && !sp.pump ? (sp.low || 0) + dt : 0
+  if (sp.low > 0 && sp.low <= dt && !sp.pump) S.mark.lowP = S.t
+  if (sp.low > tv('pumpD') && !sp.pump && !S.fail.pump) { sp.pump = true; sp.pt = 0; S.mark.pump = S.t; log('Pipe pressure below 10 bar: fire pump starts, signal to FACP guard house, FACP FCC, BMS', 'bad') }
   if (sp.pump) sp.pt += dt
   if (sp.P < 10 && S.fail.pump) ev('pumpF', true, 'Pipe pressure below 10 bar and the fire pump does not start', 'bad')
   // valves
@@ -2009,8 +2078,8 @@ function step(dt) {
   const n = nDet(), low = P0.low
   if (power()) {
     if (n >= 1 && ev('st1', true, `STAGE 1: one detector in ${CALL[z]}. FACP (FCC), BMS, repeater panels, guard house: ALERT`, 'bad')) S.mark.st1 = S.t
-    if (n >= 2 && ev('st2', true, 'STAGE 2: second detector. EVACUATION on the affected floor, EM locks open, 120 s investigation', 'bad')) { S.mark.st2 = S.t; S.cd = COUNT }
-    if (S.cd !== null && !S.cdDone) { S.cd = Math.max(0, S.cd - dt); if (S.cd <= 0) { S.cdDone = true; log(S.resp === 'yes' ? 'Countdown 0, real fire confirmed: signal to FACP, stage 3' : 'Countdown 0 without response: signal to FACP, stage 3', 'bad') } }
+    if (n >= 2 && ev('st2', true, 'STAGE 2: second detector. EVACUATION on the affected floor, EM locks open, investigation countdown starts', 'bad')) { S.mark.st2 = S.t; delete S.mark.cd0; S.cdT = 0; S.cd = tv('inv') }
+    if (S.cd !== null && !S.cdDone) { S.cdT += dt; S.cd = Math.max(0, tv('inv') - S.cdT); if (S.cd <= 0) { S.cdDone = true; S.mark.cd0 = S.t; log(S.resp === 'yes' ? 'Countdown 0, real fire confirmed: signal to FACP, stage 3' : 'Countdown 0 without response: signal to FACP, stage 3', 'bad') } }
     if (n >= 2 && low && ev('two', true, 'TWO EVENT ACTIVATION: two detectors and low pressure. Control panel releases (cross zone double interlock)', 'bad')) { S.mark.two = S.t; P0.cmd = true }
   }
 }
@@ -2023,6 +2092,7 @@ function stepPac(p, k, dt) {
   if (S.fail.leak && k === S.zone && p.fill < 0.02) p.m = Math.max(ATM * V, p.m - 0.03 * V * dt)
   if (pa - ATM < SET_N2 && p.fill < 0.005 && !p.drain && S.ng.P > pa - ATM + 1) { const q = Math.min(p.aamd === 'fill' ? 0.13 : 0.006, (SET_N2 + ATM - pa) * V / dt); p.m += q * dt; S.ng.P -= q / VTANK * dt }
   pa = pabs(k)
+  if (p.aamd !== 'fill') { p.fillT = 0; p.fillOk = false } else if (!p.fillOk && p.fill < 0.005) { if (p.fillT === 0) { S.mark.fillS = S.t; delete S.mark.fillE } p.fillT += dt; if (pa - ATM >= SET_N2 - 0.1) { p.fillOk = true; S.mark.fillE = S.t } }
   // pressure switch
   if (!p.low && pa - ATM < LOW_N2 && p.fill < 0.02) { p.low = true; S.mark[`low${k}`] = S.t; if (power()) log(`${PAC[k].id}: low pressure switch below 10 psi. Control panel: single interlock, signal to FACP and BMS`, 'bad') }
   // releasing trim: solenoid and dry pilot in series, or the manual station
@@ -2035,7 +2105,7 @@ function stepPac(p, k, dt) {
   if (relief) p.ch = approach(p.ch, 0.1, 1.1, dt); else if (!p.lat) p.ch = approach(p.ch, Pw, 0.5, dt)
   const want = p.ch < 0.45 * Pw && p.lat ? 1 : p.ch > 0.8 * Pw ? 0 : p.o > 0.5 ? 1 : 0
   if (want && p.o === 0) { S.mark.open = S.t; log(`${PAC[k].id}: priming chamber drained, pre-action valve opens`, 'bad') }
-  p.o = want ? Math.min(1, p.o + dt / 1.2) : Math.max(0, p.o - dt / 1.2)
+  p.o = want ? Math.min(1, p.o + dt / tv('valve')) : Math.max(0, p.o - dt / tv('valve'))
   // water into the dry pipe
   const air = (pa - ATM) * 0.0689, dP = Pw - 0.65
   let Q = 0
@@ -2043,11 +2113,11 @@ function stepPac(p, k, dt) {
     if (p.fill < 0.97) { Q = KV * p.o * Math.sqrt(Math.max(0, dP - air)); let df = Q / 60000 / V * dt; const fmax = nh ? 1 : 1 - pa * (1 - p.fill) / ((dP / 0.0689) + ATM); df = Math.min(df, Math.max(0, fmax - p.fill)); p.fill = Math.min(1, p.fill + df); Q = df / dt * V * 60000 } else if (nh) { Q = Math.sqrt(dP / (1 / KV ** 2 + 1 / (K115 * nh) ** 2)); p.fill = Math.min(1, p.fill + dt * 0.02) }
   }
   if (p.test && p.o > 0 && p.bfv1) Q += 600
-  if (p.drain && (!p.bfv1 || p.o < 0.1) && p.fill > 0) { p.fill = Math.max(0, p.fill - dt / (k === 2 ? 40 : 120)); p.m = Math.max(p.m, ATM * V * (1 - p.fill)); if (p.fill === 0) p.m = Math.max(ATM * V, Math.min(p.m, ATM * V)) }
+  if (p.drain && (!p.bfv1 || p.o < 0.1) && p.fill > 0) { p.fill = Math.max(0, p.fill - dt / tv(k === 2 ? 'drE' : 'drH')); p.m = Math.max(p.m, ATM * V * (1 - p.fill)); if (p.fill === 0) p.m = Math.max(ATM * V, Math.min(p.m, ATM * V)) }
   p.Q = Q
   if (nh && p.fill >= 0.97 && Q > 0) { p.disch += Q / 60 * dt; if (!S.ev[`dis${k}`]) { S.ev[`dis${k}`] = S.t; S.mark.water = S.t; log(`WATER DISCHARGE through ${nh} broken sprinkler${nh > 1 ? 's' : ''}`, 'fx') } }
   p.fsT = Q > 40 ? p.fsT + dt : 0
-  if (!p.fs && p.fsT > 1.5) { p.fs = true; S.mark.fs = S.t; if (power()) log(`${PAC[k].id}: FLOW SWITCH. FACP: evacuation on all floors, lifts home, pressurised fans, exit doors release, BMS`, 'bad') }
+  if (!p.fs && p.fsT > tv('fsw')) { p.fs = true; S.mark.fs = S.t; if (power()) log(`${PAC[k].id}: FLOW SWITCH. FACP: evacuation on all floors, lifts home, pressurised fans, exit doors release, BMS`, 'bad') }
 }
 function breakHead(i, why = 'Sprinkler broken') { const h = HEADS[i], p = S.pac[h.k]; if (p.heads.includes(i)) return; p.heads.push(i); if (S.mark.head === undefined) S.mark.head = S.t; log(`${why} in ${CALL[h.k]}: nitrogen escapes, dry pipe pressure falls`, 'bad') }
 let acc = 0
@@ -2126,7 +2196,7 @@ function drawPlant(dt) {
   drawFx(dt)
 }
 lab.onTick((sdt, l, dt) => {
-  if (!lab.paused) simulate(sdt * SIM.speed)
+  if (!lab.paused && !frozen()) simulate(sdt * SIM.speed)
   drawPlant(dt); camTick(dt); seqTick(dt); hud(dt); labTick(dt); hover()
   lab.camera.near = clamp(lab.camera.position.distanceTo(lab.controlsOrbit.target) * 0.1, 0.004, 30); lab.camera.updateProjectionMatrix()
 })
@@ -2231,7 +2301,7 @@ const ui = document.createElement('div'); document.body.appendChild(ui)
 ui.innerHTML = `
 <div id="hdr" class="hud panel"><div class="brand">Double interlock · GAIA01 CGK2</div><h1>Pre-Action Fire System<i>Pre-Action Room 03 · Data Hall 03 · ER 05</i></h1><div class="chips" id="chips"></div></div>
 <div id="left" class="hud panel">
-  <div class="tabs"><button data-t="seq" class="act">Sequence §6</button><button data-t="fail">Scenarios</button><button data-t="eq">Equipment</button></div>
+  <div class="tabs"><button data-t="seq" class="act">Sequence §6</button><button data-t="fail">Scenarios</button><button data-t="eq">Equipment</button><button data-t="tim">Timers</button></div>
   <div class="tabbody" id="tab-seq">
     <div class="seqctl"><button id="bPlay" class="grow act">▶ Play sequence</button><button id="bMode">Step by step</button></div>
     <div class="seqctl"><button id="bPrev">◀ Prev</button><button id="bNext" class="grow">Start ▶</button><button id="bRestart" title="restart">↺</button></div>
@@ -2241,6 +2311,7 @@ ui.innerHTML = `
   </div>
   <div class="tabbody" id="tab-fail" style="display:none"><div class="seqctl"><button id="bClear" class="grow">Restore the plant to standby</button></div>
     <p class="note">Cards marked “event” act at once. Cards marked “arm” wait for a fire: arm the card, then press Start fire. The SoO has no failure chapter, so each card shows its source.</p><div class="fails" id="fails"></div></div>
+  <div class="tabbody" id="tab-tim" style="display:none"></div>
   <div class="tabbody eqlist" id="tab-eq" style="display:none"><div id="eqs"></div><p class="note">Click equipment here or in the 3D view. Every detector and sprinkler can be clicked too. The trim of PAC-04 and PAC-05 is clickable in the 3D view.</p></div>
 </div>
 <div id="right" class="hud panel">
@@ -2249,10 +2320,10 @@ ui.innerHTML = `
   <div id="cdBox"><div>Investigation time <b class="n" id="cdN"></b></div><div class="q">Site response: is it a real fire?</div><div class="seqctl" style="margin:0"><button id="rYes" class="grow">Yes, real fire</button><button id="rNo" class="grow">No, reset</button></div></div>
   <div class="grid" style="margin-top:14px"><span>Priming chamber</span><span id="rCh"></span><span>Pre-action valve</span><span id="rV"></span><span>Dry pipe filled</span><span id="rF"></span><span>Water flow</span><span id="rQ"></span><span>Supply pressure</span><span id="rSp"></span><span>Sprinklers open</span><span id="rH"></span><span>Water discharged</span><span id="rL"></span></div><hr>
   <div class="grid" style="margin-top:0"><span>Fire size</span><span id="rFi"></span><span>Hottest closed bulb</span><span id="rT"></span><span>N2 tank / purity</span><span id="rNg"></span><span>Compressor</span><span id="rCo"></span></div>
-  <h4>Flow chart</h4><div id="fc"></div><h4>Signals</h4><div id="sig"></div>
+  <h4>Running timers</h4><div id="tmr"></div><h4>Flow chart</h4><div id="fc"></div><h4>Signals</h4><div id="sig"></div>
   <div class="seqctl" style="margin-top:10px"><button id="bFire" class="grow">Start fire</button><button id="bReset" class="grow">Reset panels</button></div>
   <h4>Simulation clock <span class="mono" id="rClock" style="float:right;text-transform:none;letter-spacing:0;color:#161616"></span></h4><div class="speed" id="speed"></div>
-  <h4>Measured times</h4><div class="timers" id="timers"></div><h4>Alarms</h4><div class="alarms" id="alarms"></div><hr>
+  <h4>Alarms</h4><div class="alarms" id="alarms"></div><hr>
   <details class="how"><summary>How it is computed</summary>
     <p>Fire: t² growth (0.047 kW/s², limit 1,200 kW) and the Alpert ceiling jet heat each bulb with a lag (RTI 80). Nitrogen leaves through each open K115 head at the speed of sound. Water enters through the valve against the gas pressure left in the pipe. The pipe volume comes from the modelled pipe lengths.</p>
     <p>Not from the project documents: static pressure 10.5 bar, fire pump curve, fire growth, N2 tank volume 0.5 m³, dry pilot trip 15 psi, detector positions. Replace them with test data when available.</p><div class="eq" id="howEq"></div></details>
@@ -2305,7 +2376,7 @@ const SPEEDS = [1, 5, 20, 60]
 $('#speed').innerHTML = SPEEDS.map((s) => `<button data-s="${s}">${s}×</button>`).join('')
 $('#speed').onclick = (e) => { const b = e.target.closest('button'); if (b) { setSpeed(Number(b.dataset.s)); SEQ.userSpeed = true } }
 function setSpeed(s) { SIM.speed = s; ui.querySelectorAll('[data-s]').forEach((b) => b.classList.toggle('act', Number(b.dataset.s) === s)) }
-ui.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => { ui.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('act', x === b)); for (const t of ['seq', 'fail', 'eq']) $(`#tab-${t}`).style.display = t === b.dataset.t ? '' : 'none' })
+ui.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => { ui.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('act', x === b)); for (const t of ['seq', 'fail', 'eq', 'tim']) $(`#tab-${t}`).style.display = t === b.dataset.t ? '' : 'none' })
 const setT = (id, t) => { const e = $(id); if (e._t !== t) { e._t = t; e.textContent = t } }, setH = (id, h) => { const e = $(id); if (e._h !== h) { e._h = h; e.innerHTML = h } }
 let hudAcc = 1
 function hud(dt) {
@@ -2319,9 +2390,8 @@ function hud(dt) {
   setH('#fc', [['1 detector', sg.n >= 1], ['2 detectors', sg.n >= 2], ['N2 < 10 psi', p.low], ['Two events', S.ev.two], ['Solenoid', p.sol], ['Valve open', p.o > 0.5], ['Flow switch', p.fs], ['Fire pump', S.sup.pump, 1], ['Water discharge', p.heads.length && p.fill >= 0.97 && p.Q > 20, 1]].map(([t, on, b]) => `<span class="${on ? (b ? 'blue' : 'on') : ''}">${t}</span>`).join(''))
   const r = (a, on, t1, t0 = 'normal', c = 'on') => `<span>${a}</span><b class="${on ? c : ''}">${on ? t1 : t0}</b>`, stt = sg.evacAll || sg.evacA ? 'EVACUATE' : 'ALERT'
   setH('#sig', r('FACP, PC graphic (FCC room)', sg.facp, 'ALARM') + r('Repeater (security room)', sg.st, 'ALARM') + r('FACP, repeater (guard house)', sg.st || sg.pump, 'ALARM') + r('BMS', sg.facp || sg.pump, 'ALARM') + r('Strobe FCC, security, guard', sg.st, stt, 'off', sg.st === 1 ? 'w' : 'on') + r('Strobe, affected floor', sg.evacA, 'EVACUATE', 'off') + r('Strobe, all floors', sg.fs, 'EVACUATE', 'off') + r('EM lock, affected floor', sg.em, 'released', 'locked', 'g') + r('EM lock, exit doors all floors', sg.exit, 'released', 'locked', 'g') + r('Lifts', sg.lift, 'homing', 'normal', 'w') + r('Pressurised fan', sg.fan, 'running', 'off', 'g') + r('Fire pump', sg.pump, 'running', 'standby', 'g'))
-  setT('#rClock', `${hms(S.t)} · ${SIM.speed}×`)
-  const m = S.mark, T = []; const dtm = (a, b, t) => { if (m[a] !== undefined && m[b] !== undefined && m[b] >= m[a]) T.push(`${t}: <b>${fmt(m[b] - m[a])} s</b>`) }
-  dtm('st1', 'st2', 'First to second detector'); dtm('head', `low${z}`, 'Head broken to 10 psi'); dtm('sol', 'open', 'Solenoid to valve opening'); dtm('open', 'water', 'Valve open to water at the head'); dtm('head', 'water', 'Head broken to water'); setH('#timers', T.join('<br>') || 'no event yet')
+  setT('#rClock', `${hms(S.t)} · ${frozen() ? 'held' : `${SIM.speed}×`}`)
+  tmHud()
   const A = []
   if (S.fail.mains) A.push(['warn', `Mains power lost, battery ${fmt(S.bat)} %`]); if (S.fail.comp) A.push(['warn', 'Compressor fault']); if (S.ng.byp) A.push(['warn', 'N2 generator in Bypass Mode']); if (S.fail.pump && S.sup.P < 10) A.push(['', 'Fire pump failed to start']); if (S.fail.sol && p.cmd) A.push(['', 'Solenoid does not respond: use the manual release station'])
   S.pac.forEach((q, k) => { if (q.low && q.fill < 0.02) A.push(['', `${PAC[k].id} low pressure, single interlock`]); if (!q.bfv1 || !q.bfv2) A.push(['warn', `${PAC[k].id} control valve closed (tamper)`]); if (q.fs) A.push(['', `${PAC[k].id} flow switch`]) }); if (sg.st) A.unshift(['', `Fire alarm ${CALL[z]}, stage ${sg.st}`])
@@ -2489,7 +2559,7 @@ const STEPS = [
   { n: '09', ref: '§6 stage 3 · water discharge', t: 'Water leaves only through the broken sprinklers.', s: 'The sprinklers above the fire discharge. All other bulbs are intact and stay closed.', speed: 1, hold: 5, enter() {}, until: () => S.fire.out, view: () => Z('fire'), set: setN },
   { n: '10', ref: 'schematic 1231 Detail A · after the event', t: 'Isolate the zone and drain the pipe.', s: 'Close the inlet valve, stop the pump, open the system drain. Water leaves through the blue drain pipe.', speed: 20, hold: 3, enter() { const p = zp(); p.bfv1 = false; p.drain = true; S.sup.pump = false; S.sup.pt = 0; S.sup.P = 10.5; log('Inlet valve closed, fire pump stopped, system drain opened', 'ok') }, until: () => zp().fill <= 0, view: () => PV(), set: set0 },
   { n: '11', ref: 'Detail A · manual reset', t: 'Replace the sprinklers and reset the valve.', s: 'New bulbs, panels reset, manual reset actuator pushed. The chamber fills and the valve closes.', speed: 1, hold: 4, enter() { const p = zp(); p.heads = []; S.HT = {}; p.drain = false; p.lms = false; resetPanels(); p.lat = false; log('Sprinklers replaced, manual reset actuator pushed', 'ok') }, until: () => zp().o === 0 && zp().ch > 9.5, view: () => PV(), set: setX },
-  { n: '12', ref: '§4.1 · fill in 30 min or less', t: 'Refill with nitrogen and return to standby.', s: 'The AAMD bypass fills the pipe to 40 psi. Then the AAMD goes to maintenance and the inlet valve opens.', speed: 60, hold: 4, enter() { const p = zp(); p.aamd = 'fill'; p.low = false; p.lat = false; S.mark = { fill0: S.t } }, until: () => { const p = zp(); if (psi(S.zone) < 39.9) return false; if (p.aamd === 'fill') { p.aamd = 'maintenance'; p.bfv1 = true; p.low = false; log(`40 psi after ${fmt((S.t - S.mark.fill0) / 60, 0)} min. AAMD in maintenance, inlet valve open: standby`, 'ok') } return true }, view: () => S.zone ? PLACES.room : PLACES.room, set: set0 },
+  { n: '12', ref: '§4.1 · fill in 30 min or less', t: 'Refill with nitrogen and return to standby.', s: 'The AAMD bypass fills the pipe to 40 psi. Then the AAMD goes to maintenance and the inlet valve opens.', speed: 60, hold: 4, enter() { const p = zp(); p.aamd = 'fill'; p.low = false; p.lat = false; S.mark = { fill0: S.t }; p.fillT = 0; p.fillOk = false }, until: () => { const p = zp(); if (psi(S.zone) < 39.9) return false; if (p.aamd === 'fill') { p.aamd = 'maintenance'; p.bfv1 = true; p.low = false; log(`40 psi after ${fmt((S.t - S.mark.fill0) / 60, 0)} min. AAMD in maintenance, inlet valve open: standby`, 'ok') } return true }, view: () => S.zone ? PLACES.room : PLACES.room, set: set0 },
 ]
 function seqHalt() {
   const i = SEQ.i, r = SEQ.rt, p = zp()
@@ -2505,7 +2575,7 @@ $('#steps').onclick = (e) => { const li = e.target.closest('li'); if (li) { if (
 function applyStepLook(st) { goView(st.view(), 1.4); const s = st.set; lab.target.xray = s.xray; lab.target.labels = s.labels; lab.target.explode = s.explode; setCut(s.cut); syncDisp() }
 function enterStep(i) {
   select(null)
-  SEQ.i = i; SEQ.phase = 'run'; SEQ.hold = 0; SEQ.rt = 0
+  SEQ.i = i; SEQ.phase = 'run'; SEQ.hold = 0; SEQ.rt = 0; SEQ.thaw = false
   const st = STEPS[i]
   SEQ.snaps[i] = snapshot()
   st.enter()
@@ -2567,7 +2637,8 @@ lab.target.labels = 1; syncDisp(); log('Model ready. Press Play sequence, or cli
 lab.start(); lab.setQuality('low')
 setTimeout(() => { const l = $('#loading'); l.style.opacity = '0'; setTimeout(() => l.remove(), 700) }, 300)
 // read only test hook
-window.__pav = {
+tmInit()
+window.__pav = { timers: () => timers(), events: () => events(), tp: TP, seq: () => SEQ,
   get S() { return S }, NET, EQ, SEQ, STEPS, PLACES, jump: (i) => { SEQ.stepMode = true; jumpTo(i) }, LB, go: (v) => goView(PLACES[v] ?? v, 0.01), ff: (s) => fastForward(s), view: viewNow, lab,
   clash() {
     const out = {}, bb = PIPES.map((p) => new THREE.Box3().setFromPoints(p.pts).expandByScalar(p.r + 0.01))

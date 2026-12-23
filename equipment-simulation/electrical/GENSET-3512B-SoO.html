@@ -2159,7 +2159,7 @@ function timers() {
   const L = [], p = (n, a, b, r) => L.push([n, a, b, r])
   if (S.ats && !S.aOk) p('Start signal check', S.aT, P.verify, '1.1.2')
   S.g.forEach((q, g) => { const n = GN[g]
-    if (q.st === 'crank') p(`Crank ${n}, starter ${GN[q.stk]}, try ${q.try}/${P.tries}`, q.tt, P.crank, '1.1.2'); if (q.st === 'swap') p(`${n}: change to starter ${GN[1 - q.stk]}`, q.tt, P.swap, '1.1.2'); if (q.st === 'runup' && q.tt > 0) p(`${n}: voltage and frequency stable`, q.tt, stab(q), '')
+    if (q.st === 'crank') p(`Crank ${n}, starter ${GN[q.stk]}, try ${q.try}/${P.tries}`, q.tt, P.crank, '1.1.2'); if (q.st === 'swap') p(`${n}: change to starter ${GN[1 - q.stk]}`, q.tt, P.swap, '1.1.2'); if (q.st === 'runup' && q.tt > 0) p(`${n}: voltage and frequency stable`, q.tt, stab(q), 'assumed')
     if (q.st === 'run' && !q.qf && q.want && q.mode === 'auto' && !q.warm && !q.sync) p(`${n}: check before closing`, q.vfy, S.sys === 'sync' ? P.vLive : P.vAlone, '1.1.3'); if (q.st === 'run' && q.mode === 'semi' && !q.qf && !q.sync && !q.synced && q.vfy < 5) p(`${n}: check before Breaker CLOSE`, q.vfy, 5, '1.3.2')
     if (q.st === 'cool') p(`Cooling down ${n}`, q.cd, P.cool, '1.1.4'); if (q.warm && q.st === 'run') p(`Warm-up ${n}`, q.wT, P.warm * 60, '1.5.3')
     if (q.mT > 0) p(`Fuel valves tank ${n}, ${q.mCmd ? 'open' : 'close'}`, q.mT, P.mTO, '1.7.1'); if (q.leak > 0 && q.leak < P.vLeak) p(`Leak check tank ${n}`, q.leak, P.vLeak, '1.7.1') })

@@ -2204,6 +2204,86 @@ function reject(Tin, Tdb, Twb, n, pumpsOn, CfE) {
 }
 
 // ------------------------------------------------------------------ 11. plant state and controller (SoO §5, §6)
+// ---- timer table; SoO GAIA01-CGK1-BAC-RFA-SOO-MEP-00001 (ATS timers: table on page 22)
+const TDEF = [
+  { k: 'movT', n: 'MOV travel, open or close', v: 35, u: 's', lo: 1, hi: 300, src: 'SoO §5', end: 'both MOVs open: the VFD is energised' },
+  { k: 'movF', n: 'MOV not open, time-out', v: 60, u: 's', lo: 5, hi: 600, src: 'SoO §5', end: 'lockout, CPOS calls another HCT' },
+  { k: 'vfd', n: 'Wait for VFD run feedback', v: 20, u: 's', lo: 1, hi: 300, src: 'SoO §5', end: 'without feedback: lockout, start aborted' },
+  { k: 'stab', n: 'Mode monitoring, set point check', v: 8, u: 'min', lo: 1, hi: 30, src: 'SoO §5, 8 to 10 min', end: 'set point not reached: CPOS calls the stand-by HCT' },
+  { k: 'sp', n: 'Maximum fan, set point not reached', v: 60, u: 's', lo: 5, hi: 600, src: 'SoO §5', end: 'alarm is logged' },
+  { k: 'wet', n: 'Maximum fan in dry mode, change to wet', v: 60, u: 's', lo: 5, hi: 600, src: 'SoO §5, feedback 60 s', end: 'both circulation pumps start' },
+  { k: 'dry', n: 'Minimum fan in wet mode, change to dry', v: 60, u: 's', lo: 5, hi: 600, src: 'assumed', end: 'both circulation pumps stop' },
+  { k: 'wetMin', n: 'Minimum time in wet mode', v: 10, u: 'min', lo: 0, hi: 60, src: 'assumed', end: 'change to dry is allowed' },
+  { k: 'vib', n: 'Vibration active', v: 5, u: 'min', lo: 0.1, hi: 60, src: 'SoO §6.8', end: 'CPOS shutdown sequence' },
+  { k: 'idle', n: 'Stand-by idle timer', v: 3, u: 'days', lo: 0.01, hi: 14, src: 'SoO §5, 2 or 3 days', end: 'pump exercise starts; a CPOS start resets it' },
+  { k: 'ex', n: 'Circulation pump exercise', v: 10, u: 'min', lo: 1, hi: 60, src: 'SoO §5', end: 'pumps stop, the idle timer restarts' },
+  { k: 'ats12', n: 'ATS transfer, primary to secondary', v: 15, u: 's', lo: 0, hi: 600, src: 'SoO §5 ATS table', end: 'supply from the genset; completes even if the primary returns' },
+  { k: 'ats21', n: 'ATS return, secondary to primary', v: 300, u: 's', lo: 0, hi: 3600, src: 'SoO §5 ATS table', end: 'back on the primary; at once if the secondary fails' },
+  { k: 'boot', n: 'PLC and HMI booting', v: 60, u: 's', lo: 1, hi: 600, src: 'SoO §6.1', end: 'auto stand-by, ready for CPOS' },
+  { k: 'ramp', n: 'Fan ramp, 0 to 100 %', v: 40, u: 's', lo: 5, hi: 300, src: 'assumed', end: 'fan at the commanded speed' },
+  { k: 'mu', n: 'Make-up MOV travel', v: 15, u: 's', lo: 1, hi: 300, src: 'assumed', end: 'make-up valve in position' },
+]
+// ---- timers: one table (TDEF) drives the solver, the Running timers panel and the Timers tab
+// TDEF row: k, n name, v default, u unit, lo, hi, src SoO section or 'assumed', end what happens at the end, lim true = a limit, not a delay
+const TMUL = { s: 1, min: 60, h: 3600, days: 86400 }
+const TBY = Object.fromEntries(TDEF.map((d) => [d.k, d])), TP = Object.fromEntries(TDEF.map((d) => [d.k, d.v]))
+const tv = (k) => TP[k] * TMUL[TBY[k].u]
+const mk = (k, ...clear) => { S.mk[k] = S.t; clear.forEach((c) => delete S.mk[c]) }
+const since = (a, b) => S.mk[a] !== undefined && S.mk[b] !== undefined && S.mk[b] >= S.mk[a] ? S.mk[b] - S.mk[a] : null
+const TT = (k, el, label, total) => ({ k, el, label: label || TBY[k].n, total: total ?? tv(k) })
+const p2 = (v) => String(Math.floor(v)).padStart(2, '0')
+const durT = (s, tot) => tot < 600 ? fmt(s, tot < 20 ? 1 : 0) : tot < 7200 ? `${p2(s / 60)}:${p2(s % 60)}` : `${Math.floor(s / 3600)}:${p2(s / 60 % 60)}:${p2(s % 60)}`
+const durU = (tot) => tot < 600 ? 's' : tot < 7200 ? 'min' : 'h'
+const srcT = (d) => d.src === 'assumed' ? '<em>assumed</em>' : d.src
+// the clock stands still while a finished step is held for reading; any operator action releases it
+const frozen = () => SEQ.i >= 0 && !SEQ.thaw && (SEQ.phase === 'hold' || SEQ.phase === 'wait')
+const tmC = {}
+const tmSet = (id, h) => { if (tmC[id] !== h) { tmC[id] = h; $(id).innerHTML = h } }
+function tmHud() {
+  const L = timers()
+  tmSet('#tmr', (frozen() ? '<div class="tmhold">Clock held while you read this step</div>' : '') + (L.map((t) => { const d = TBY[t.k], over = d.lim && t.el > t.total, a = d.lim ? t.el : Math.min(t.el, t.total)
+    return `<div class="tmr${over ? ' over' : ''}"><div><span>${t.label}</span><b>${durT(a, t.total)} / ${durT(t.total, t.total)} ${durU(t.total)}</b></div><i><u style="width:${(clamp(a / Math.max(t.total, 0.01)) * 100).toFixed(1)}%"></u></i><small>${srcT(d)} · ${d.end}</small></div>` }).join('') || '<div class="tmnone">No timer runs.</div>') + timerNotes().map((q) => `<div class="tmnone">${q}</div>`).join(''))
+  if ($('#tab-tim').style.display !== 'none') tmSet('#tmev', events().map(([l, soo, v]) => `<tr><td>${l}</td><td>${soo || 'not given'}</td><td><b>${v === null ? '–' : v < 600 ? `${fmt(v, v < 20 ? 1 : 0)} s` : `${durT(v, 700)} min`}</b></td></tr>`).join(''))
+}
+function tmRows() {
+  $('#tmdef').innerHTML = TDEF.map((d) => `<div class="tdef"><div><b>${d.n}</b><span>${srcT(d)}</span></div><small>${d.end}</small><div class="v"><input type="number" data-tk="${d.k}" value="${TP[d.k]}" min="${d.lo}" max="${d.hi}" step="any" aria-label="${d.n}"><span>${d.u}</span>${TP[d.k] !== d.v ? `<button data-tr="${d.k}">Reset to ${d.v}</button>` : ''}</div></div>`).join('')
+}
+function tmInit() {
+  const css = document.createElement('style'); css.textContent = `.tmr{font-size:11.5px;margin-bottom:8px}.tmr div{display:flex;justify-content:space-between;gap:8px}.tmr b{font:500 11px 'JetBrains Mono',monospace;white-space:nowrap}.tmr i{display:block;height:4px;border-radius:2px;background:var(--ui-line);margin:3px 0 2px;overflow:hidden}.tmr i u{display:block;height:100%;background:#24539f}.tmr.over i u{background:var(--bad)}.tmr.over b{color:var(--bad)}.tmr small,.tdef small{display:block;font-size:10.5px;line-height:1.35;color:var(--ui-mute)}#tmr{min-height:62px}#tmr em,.tdef em{font-style:normal;color:#86590a}.tmnone{font-size:11.5px;color:var(--ui-mute);line-height:1.5}.tmhold{font-size:11px;color:#24539f;margin-bottom:5px}
+.tdef{padding:8px 0;border-bottom:1px solid var(--ui-line)}.tdef>div:first-child{display:flex;justify-content:space-between;gap:8px;font-size:12px}.tdef b{font-weight:500}.tdef>div:first-child span{font-size:10.5px;color:var(--ui-mute);white-space:nowrap}.tdef .v{display:flex;align-items:center;gap:6px;margin-top:4px;font-size:11.5px}.tdef input{width:74px;padding:3px 6px;border:1px solid var(--ui-line);border-radius:5px;font:500 11.5px 'JetBrains Mono',monospace;background:#fff;color:inherit}.tdef button{padding:3px 7px;font-size:11px}
+.tmev{width:100%;border-collapse:collapse;font-size:11.5px}.tmev th{text-align:left;font-weight:500;color:var(--ui-mute);font-size:10.5px}.tmev td{padding:4px 4px 4px 0;border-top:1px solid var(--ui-line);vertical-align:top}.tmev td:nth-child(n+2),.tmev th:nth-child(n+2){text-align:right;white-space:nowrap;padding-left:8px}.tmev b{font-weight:500;font-family:'JetBrains Mono',monospace}`; document.head.appendChild(css)
+  $('#tab-tim').innerHTML = `<h4 style="margin-top:4px">Event times</h4><table class="tmev"><thead><tr><th>Event</th><th>SoO</th><th>Simulated</th></tr></thead><tbody id="tmev"></tbody></table><p class="note">Counted on the simulation clock from the last trigger. These are simulation results, not test data.</p><h4>All timers</h4><p class="note">The source is shown for each timer. <span style="color:#86590a">Assumed</span> means that the documents give no value. A change acts at once.</p><div id="tmdef"></div><div class="seqctl" style="margin-top:10px"><button id="tmAll" class="grow">Reset all timers to default</button></div>`
+  tmRows()
+  $('#tmdef').onchange = (e) => { const k = e.target.dataset.tk; if (!k) return; const d = TBY[k], v = Number(e.target.value); if (e.target.value !== '' && Number.isFinite(v)) { TP[k] = clamp(v, d.lo, d.hi); log(`Timer changed: ${d.n} = ${TP[k]} ${d.u} (default ${d.v} ${d.u})`, 'fx') } tmRows() }
+  $('#tmdef').onclick = (e) => { const k = e.target.dataset.tr; if (k) { TP[k] = TBY[k].v; tmRows() } }
+  $('#tmAll').onclick = () => { TDEF.forEach((d) => { TP[d.k] = d.v }); tmRows(); log('All timers back to default', 'ok') }
+  const thaw = (e) => { if (e.target.closest && e.target.closest('#right, #card, #tab-fail')) SEQ.thaw = true }
+  document.addEventListener('click', thaw, true); document.addEventListener('input', thaw, true)
+}
+function timers() {
+  const L = [], P = S.power
+  if (S.st === 'START_MOV') { const m = Math.min(S.movIn, S.movOut); L.push(TT('movT', m * tv('movT'), 'MOVs open')); L.push(TT('movF', S.stT)) }
+  if (S.st === 'START_VFD') L.push(TT('vfd', S.stT))
+  if (S.st === 'RUN') {
+    if (S.stabT < tv('stab')) L.push(TT('stab', S.stabT))
+    if (S.maxFanT > 0) L.push(TT('wet', S.maxFanT)); if (S.minFanT > 0) L.push(TT('dry', S.minFanT))
+    if (S.notT > 0 && S.notT <= tv('sp')) L.push(TT('sp', S.notT)); else if (S.notT > 0 && !S.share && S.stabT >= tv('stab')) L.push(TT('stab', S.notT, 'Set point still not reached'))
+    if (S.fail.vib) L.push(TT('vib', S.vibT))
+  }
+  if (S.st === 'STOPPING' && S.fan > 0.01) L.push(TT('ramp', Math.max(0, (S.mk.fan0 ?? 1) - S.fan) * tv('ramp'), 'Fan ramps down', (S.mk.fan0 ?? 1) * tv('ramp')))
+  else if (S.st === 'STOPPING') L.push(TT('movT', (1 - Math.max(S.movIn, S.movOut)) * tv('movT'), 'MOVs close: then stand-by'))
+  if (S.st === 'STANDBY' && powered()) L.push(S.exT >= 0 ? TT('ex', S.exT) : TT('idle', S.idleT))
+  if (P.xfer > 0) L.push(TT(P.src === 'PRI' ? 'ats12' : 'ats21', P.xfer)); if (P.up && P.boot > 0) L.push(TT('boot', tv('boot') - P.boot))
+  return L
+}
+const timerNotes = () => S.st === 'RUN' ? [`Running for ${hms(S.runT)}`] : S.st === 'LOCKOUT' ? [`Lockout: ${S.lockReason}. Press Reset`] : []
+const events = () => [
+  ['CPOS start to MOVs open', '35 s', since('run', 'mov')], ['MOVs open to VFD run feedback', '≤ 20 s', since('mov', 'fb')],
+  ['MOV not open to lockout', '60 s', since('run', 'lockM')], ['No VFD feedback to lockout', '20 s', since('mov', 'lockV')],
+  ['Maximum fan to wet mode', '60 s', since('maxF', 'wet')], ['Vibration to shutdown', '5 min', since('vibS', 'vibE')],
+  ['Fan at rest to MOVs closed', '35 s', since('halt', 'shut')], ['Pump exercise', '10 min', since('exS', 'exE')],
+  ['Primary lost to ATS on secondary', '15 s', since('lost', 'ats')], ['Primary back to ATS return', '300 s', since('back', 'ret')], ['Power on to PLC ready', '60 s', since('up', 'ready')],
+]
 function freshState() {
   return {
     t: 0, hoa: 'AUTO', st: 'STANDBY', stT: 0, cposRun: false,
@@ -2216,13 +2296,13 @@ function freshState() {
     level: 55, condV: 900, evap: 0, makeup: 0, bdFlow: 0, flow: 0, air: 0, fanKW: 0, pumpKW: 0, sprayLs: 0,
     power: { pri: true, sec: true, src: 'PRI', xfer: 0, boot: 0, up: true },
     fail: { makeup: false, leak: false, floatStuck: false, vib: false, vfd: false, vfdNoFb: false, movStuck: false, valveComm: false, bms: false, tin: false, tout: false, tb: false, cond: false, amb: false, pump1: false, pump2: false },
-    vibT: 0, vibLimit: 300, lockReason: '', idleT: 0, idlePeriod: 3 * 86400, exT: -1, exDone: false, permLogged: false,
+    vibT: 0, mk: {}, lockReason: '', idleT: 0, exT: -1, exDone: false, permLogged: false,
     man: { fan: 0, fanSpd: 0.5, p1: 0, p2: 0, movIn: 0, movOut: 0, mu: 0, bd: 0 },
     alarms: {},
   }
 }
 let S = freshState()
-window.__hct = { get S() { return S } }   // read-only hook for testing
+window.__hct = { get S() { return S }, ff: (s, u) => fastForward(s, u), timers: () => timers(), events: () => events(), tp: TP, seq: () => SEQ, jump: (i) => jumpTo(i) }   // hooks for testing
 const SIM = { speed: 1 }
 const LOG = []
 function log(msg, cls = '') { LOG.push({ t: S.t, msg, cls }); if (LOG.length > 120) LOG.shift(); renderLog() }
@@ -2258,14 +2338,20 @@ function step(dt) {
 
   // power and ATS (§5 ATS, §6.1, §6.4)
   const P = S.power
-  const srcOk = P.src === 'PRI' ? P.pri : P.sec
-  if (!srcOk) {
-    if (P.up) { P.up = false; P.xfer = 0; P.boot = 0; log(`Power lost on the ${P.src === 'PRI' ? 'primary / utility' : 'secondary / genset'} source: fan and pumps come off (§6.1)`, 'bad') }
-    const other = P.src === 'PRI' ? P.sec : P.pri
-    if (other) { P.xfer += dt; if (P.xfer > 10) { P.src = P.src === 'PRI' ? 'SEC' : 'PRI'; P.up = true; P.boot = 60; P.xfer = 0; log(`ATS transferred to the ${P.src === 'PRI' ? 'primary' : 'secondary / genset'} source; PLC and HMI booting (60 s)`, 'fx') } }
-  } else if (!P.up) { P.up = true; P.boot = 60; log('Power restored: PLC and HMI booting (60 s)', 'fx') }
-  else if (P.src === 'SEC' && P.pri) { P.xfer += dt; if (P.xfer > 30) { P.src = 'PRI'; P.xfer = 0; log('ATS returned to the primary source (delay elapsed)', 'fx') } } else P.xfer = 0
-  if (P.up && P.boot > 0) { P.boot -= dt; if (P.boot <= 0) { log('PLC back to normal: HCT restarts to auto stand-by, ready to be called by CPOS (§6.1)', 'ok'); if (S.movIn > 0.02 || S.movOut > 0.02) log('MOVs were left open at power loss: auto close after power ready (§6.12)', 'fx'); S.movInCmd = 0; S.movOutCmd = 0; if (S.hoa === 'AUTO' && S.st !== 'LOCKOUT') { S.st = 'STANDBY'; S.stT = 0 } } }
+  const boot = (t) => { P.up = true; P.boot = tv('boot'); mk('up', 'ready'); log(`${t}; PLC and HMI booting (${TP.boot} s)`, 'fx') }
+  if (P.up && !(P.src === 'PRI' ? P.pri : P.sec)) { P.up = false; P.xfer = 0; P.boot = 0; mk('lost', 'ats', 'up', 'ready'); log(`Power lost on the ${P.src === 'PRI' ? 'primary / utility' : 'secondary / genset'} source: fan and pumps come off (§6.1)`, 'bad') }
+  if (P.src === 'PRI') {
+    if (!P.up && P.pri) boot('Power restored on the primary')
+    // commit logic: a transfer that has started completes even if the primary returns (§5 ATS)
+    if (P.sec && (!P.pri || P.xfer > 0)) { P.xfer += dt; if (P.xfer >= tv('ats12')) { P.src = 'SEC'; P.xfer = 0; mk('ats'); boot(`ATS transferred to the secondary / genset source after ${TP.ats12} s`) } } else P.xfer = 0
+  } else if (!P.sec) {
+    P.xfer = 0
+    if (P.pri) { P.src = 'PRI'; boot('Source seek: secondary failed, ATS back to the primary at once, without the return timer') }   // §5 ATS table, row 3
+  } else {
+    if (!P.up) boot('Power restored on the secondary')
+    if (P.pri) { if (P.xfer === 0) mk('back', 'ret'); P.xfer += dt; if (P.xfer >= tv('ats21')) { P.src = 'PRI'; P.xfer = 0; mk('ret'); log(`ATS returned to the primary source after ${TP.ats21} s`, 'fx') } } else P.xfer = 0
+  }
+  if (P.up && P.boot > 0) { P.boot -= dt; if (P.boot <= 0) { mk('ready'); log('PLC back to normal: HCT restarts to auto stand-by, ready to be called by CPOS (§6.1)', 'ok'); if (S.movIn > 0.02 || S.movOut > 0.02) log('MOVs were left open at power loss: auto close after power ready (§6.12)', 'fx'); S.movInCmd = 0; S.movOutCmd = 0; if (S.hoa === 'AUTO' && S.st !== 'LOCKOUT') { S.st = 'STANDBY'; S.stT = 0 } } }
   alarm('power', !P.up, 'Power failure: HCT control panel de-energised')
   alarm('ats', P.up && P.src === 'SEC', 'ATS on the secondary / genset source', 'warn')
   alarm('bms', f.bms, 'BMS / CPOS communication lost: the unit stays operational on its last command (§6.2)', 'warn')
@@ -2294,26 +2380,26 @@ function step(dt) {
       case 'STANDBY': {
         C.movIn = 0; C.movOut = 0
         S.idleT += dt
-        if (S.exT >= 0) { S.exT += dt; C.p1 = 1; C.p2 = 1; if (S.exT > 600) { S.exT = -1; S.idleT = 0; S.exDone = true; log('Stand-by pump exercise finished (10 min cycle); idle timer reset', 'ok') } }
-        else if (S.idleT >= S.idlePeriod && perm.length === 0) { S.exT = 0; log('Stand-by idle timer elapsed (3 days): both circulation pumps run a 10 min cycle (§5 Idle Mode)', 'fx') }
+        if (S.exT >= 0) { S.exT += dt; C.p1 = 1; C.p2 = 1; if (S.exT >= tv('ex')) { S.exT = -1; mk('exE'); S.idleT = 0; S.exDone = true; log('Stand-by pump exercise finished ; idle timer reset', 'ok') } }
+        else if (S.idleT >= tv('idle') && perm.length === 0) { S.exT = 0; mk('exS', 'exE'); log(`Stand-by idle timer elapsed (${TP.idle} days): both circulation pumps run a ${TP.ex} min cycle (§5 Idle Mode)`, 'fx') }
         if (S.cposRun && !f.bms) {
           if (perm.length) { if (!S.permLogged) { log(`CPOS start blocked, permissive not met: ${perm.join(', ')}`, 'no'); S.permLogged = true } }
-          else { S.permLogged = false; if (S.exT >= 0) { S.exT = -1; log('CPOS start during the pump exercise: pumps stop, idle timer reset', 'fx') } S.idleT = 0; setState('START_MOV', 'Start sequence: inlet (return) and outlet (supply) MOVs commanded open (35 s travel, fault at 60 s)') }
+          else { S.permLogged = false; if (S.exT >= 0) { S.exT = -1; log('CPOS start during the pump exercise: pumps stop, idle timer reset', 'fx') } S.idleT = 0; mk('run', 'mov', 'fb', 'lockM', 'lockV', 'maxF', 'wet'); setState('START_MOV', `Start sequence: inlet (return) and outlet (supply) MOVs commanded open (${TP.movT} s travel, fault at ${TP.movF} s)`) }
         }
         break
       }
       case 'START_MOV': {
         C.movIn = 1; C.movOut = 1
-        if (S.movIn > 0.98 && S.movOut > 0.98) setState('START_VFD', `MOVs open after ${fmt(S.stT, 0)} s: VFD energised, fan starts at minimum 30 %, CPOS waits 20 s for run feedback`)
-        else if (S.stT > 60) { S.lockReason = 'MOV not open in 60 s'; S.cposRun = false; setState('LOCKOUT', 'MOV not open within 60 s: HCT sends failure, CPOS stops HCT-01'); log('CPOS: next available HCT (stand-by HCT-02) called to run', 'fx') }
+        if (S.movIn > 0.999 && S.movOut > 0.999) { mk('mov'); setState('START_VFD', `MOVs open after ${fmt(S.stT, 0)} s: VFD energised, fan starts at minimum 30 %, CPOS waits ${TP.vfd} s for run feedback`) }
+        else if (S.stT >= tv('movF')) { mk('lockM'); S.lockReason = `MOV not open in ${TP.movF} s`; S.cposRun = false; setState('LOCKOUT', `MOV not open within ${TP.movF} s: HCT sends failure, CPOS stops HCT-01`); log('CPOS: next available HCT (stand-by HCT-02) called to run', 'fx') }
         else if (!S.cposRun) setState('STOPPING')
         break
       }
       case 'START_VFD': {
         C.movIn = 1; C.movOut = 1; C.fan = 1; C.spd = 0.3
         const fb = !f.vfdNoFb && S.fan > 0.03
-        if (fb) { S.prio = 'ENERGY'; S.mode = 'DRY'; S.modeT = 0; S.runT = 0; S.stabT = 0; S.I = 0.3; S.stabLogged = false; setState('RUN', `VFD run feedback after ${fmt(S.stT, 0)} s: HCT running, default Energy Savings Priority`) }
-        else if (S.stT > 20) { S.lockReason = 'no VFD run feedback in 20 s'; S.cposRun = false; setState('LOCKOUT', 'No VFD run feedback within 20 s: HCT lockout, start sequence aborted, general fail alarm'); log('CPOS: next available HCT (stand-by HCT-02) called to run', 'fx') }
+        if (fb) { mk('fb'); S.prio = 'ENERGY'; S.mode = 'DRY'; S.modeT = 0; S.runT = 0; S.stabT = 0; S.I = 0.3; S.stabLogged = false; setState('RUN', `VFD run feedback after ${fmt(S.stT, 0)} s: HCT running, default Energy Savings Priority`) }
+        else if (S.stT >= tv('vfd')) { mk('lockV'); S.lockReason = `no VFD run feedback in ${TP.vfd} s`; S.cposRun = false; setState('LOCKOUT', `No VFD run feedback within ${TP.vfd} s: HCT lockout, start sequence aborted, general fail alarm`); log('CPOS: next available HCT (stand-by HCT-02) called to run', 'fx') }
         break
       }
       case 'RUN': {
@@ -2329,26 +2415,30 @@ function step(dt) {
           C.spd = clamp(S.I + 0.22 * Terr, 0.3, 0.99)
           if (S.mode === 'DRY') {
             S.maxFanT = C.spd >= 0.985 && Terr > 0.3 && S.dT > -0.002 ? S.maxFanT + dt : 0
-            if (S.maxFanT > 60) { S.mode = 'WET'; S.modeT = 0; S.maxFanT = 0; S.I = 0.62; S.stabT = 0; S.stabLogged = false; log('Dry at maximum fan, still above set point for 60 s: switch to wet, both circulation pumps ON (§5 auto mode)', 'fx') }
+            if (S.maxFanT > 0 && S.maxFanT <= dt) mk('maxF', 'wet')
+            if (S.maxFanT >= tv('wet')) { mk('wet'); S.mode = 'WET'; S.modeT = 0; S.maxFanT = 0; S.I = 0.62; S.stabT = 0; S.stabLogged = false; log(`Dry at maximum fan, still above set point for ${TP.wet} s: switch to wet, both circulation pumps ON (§5 auto mode)`, 'fx') }
           } else {
-            S.minFanT = C.spd <= 0.305 && Terr < -0.8 && S.modeT > 600 ? S.minFanT + dt : 0
-            if (S.minFanT > 60) { S.mode = 'DRY'; S.modeT = 0; S.minFanT = 0; S.I = 0.95; log('Wet at minimum fan and below set point: back to dry, pumps OFF (deadband 34.8 °C at 30 % fan)', 'fx') }
+            S.minFanT = C.spd <= 0.305 && Terr < -0.8 && S.modeT > tv('wetMin') ? S.minFanT + dt : 0
+            if (S.minFanT >= tv('dry')) { S.mode = 'DRY'; S.modeT = 0; S.minFanT = 0; S.I = 0.95; log('Wet at minimum fan and below set point: back to dry, pumps OFF (deadband 34.8 °C at 30 % fan)', 'fx') }
           }
         }
         if (S.mode === 'WET' && S.prio === 'ENERGY') { C.p1 = 1; C.p2 = 1 }
         S.notT = C.spd >= 0.985 && Terr > 0.5 && (S.mode === 'WET' || S.prio === 'WATER' || tFault || f.amb) ? S.notT + dt : 0
-        alarm('sp', S.notT > 60, 'Maximum fan speed and set point not reached (feedback 60 s)', 'warn')
-        if ((S.notT > 480 || (S.prio === 'WATER' && S.notT > 60)) && !S.share) { S.share = true; log(S.prio === 'WATER' ? 'Water Savings at maximum fan cannot hold the set point: CPOS calls the stand-by HCT-02 and moves most of the load to it (§5)' : 'Set point still not reached after 8 min at maximum fan: CPOS calls the stand-by HCT-02, the condenser load is now shared (§5)', 'fx') }
-        if (S.stabT > 540 && !S.stabLogged) { S.stabLogged = true; if (Terr > 0.5) log('8 to 10 min stabilisation: set point not reached, CPOS calls the next (stand-by) HCT', 'no'); else log('8 to 10 min stabilisation: supply at set point, HCT running continues', 'ok') }
+        alarm('sp', S.notT > tv('sp'), `Maximum fan speed and set point not reached (feedback ${TP.sp} s)`, 'warn')
+        if ((S.notT > tv('stab') || (S.prio === 'WATER' && S.notT > tv('sp'))) && !S.share) { S.share = true; log(S.prio === 'WATER' ? 'Water Savings at maximum fan cannot hold the set point: CPOS calls the stand-by HCT-02 and moves most of the load to it (§5)' : `Set point still not reached after ${TP.stab} min at maximum fan: CPOS calls the stand-by HCT-02, the condenser load is now shared (§5)`, 'fx') }
+        if (S.stabT >= tv('stab') && !S.stabLogged) { S.stabLogged = true; if (Terr > 0.5) log(`${TP.stab} min mode monitoring: set point not reached, CPOS calls the next (stand-by) HCT`, 'no'); else log(`${TP.stab} min mode monitoring: supply at set point, HCT running continues`, 'ok') }
+        if (f.vib && S.vibT === 0) mk('vibS', 'vibE')
         S.vibT = f.vib ? S.vibT + dt : 0
-        if (S.vibT > S.vibLimit) { S.cposRun = false; S.vibT = 0; log('Vibration active for more than 5 min: CPOS shutdown sequence (§6.8)', 'bad') }
+        if (S.vibT >= tv('vib')) { mk('vibE'); S.cposRun = false; S.vibT = 0; log(`Vibration active for ${TP.vib} min: CPOS shutdown sequence (§6.8)`, 'bad') }
         if (levelLL()) { S.cposRun = false; log('Basin critical low-low level: HCT shutdown to prevent damage; once restored it is available but does not restart on its own (§6.7)', 'bad') }
         if (!S.cposRun) setState('STOPPING', 'Stop sequence: fan ramps down to a halt, both pumps stop, then the MOVs close')
         break
       }
       case 'STOPPING': {
+        if (S.stT <= dt || S.mk.fan0 === undefined) { S.mk.fan0 = Math.max(S.fan, 0.02); delete S.mk.halt; delete S.mk.shut }
+        if (S.fan <= 0.01 && S.mk.halt === undefined) mk('halt')
         C.fan = 0; C.movIn = S.fan > 0.01 ? 1 : 0; C.movOut = C.movIn
-        if (S.fan <= 0.01 && S.movIn < 0.02 && S.movOut < 0.02) { if (S.share) { S.share = false; log('CPOS releases the HCT-02 load sharing') } setState('STANDBY', 'HCT stand-by: the stand-by timer starts counting (pump exercise every 3 days)') }
+        if (S.fan <= 0.01 && S.movIn < 0.001 && S.movOut < 0.001) { mk('shut'); if (S.share) { S.share = false; log('CPOS releases the HCT-02 load sharing') } setState('STANDBY', 'HCT stand-by: the stand-by timer starts counting') }
         break
       }
       case 'LOCKOUT': { C.movIn = 0; C.movOut = 0; break }
@@ -2367,17 +2457,17 @@ function step(dt) {
   S.fanCmd = C.fan ? C.spd : 0
 
   // actuators: VFD ramp (40 s), DOL pumps, 35 s quarter turn MOVs
-  const ramp = dt / 40
+  const ramp = dt / tv('ramp')
   S.fan = S.fan < S.fanCmd ? Math.min(S.fanCmd, S.fan + ramp) : Math.max(S.fanCmd, S.fan - (powered() ? ramp : dt / 25))
   S.p[0].cmd = C.p1; S.p[1].cmd = C.p2
   for (const p of S.p) p.run = approach(p.run, p.cmd, 0.8, dt)
   const hold = f.valveComm || !powered()
-  const mv = (pos, cmd, tr = 35) => hold ? pos : cmd > pos ? Math.min(1, pos + dt / tr) : Math.max(0, pos - dt / tr)
+  const mv = (pos, cmd, tr = tv('movT')) => hold ? pos : cmd > pos ? Math.min(1, pos + dt / tr) : Math.max(0, pos - dt / tr)
   S.movInCmd = C.movIn; S.movOutCmd = C.movOut
   S.movIn = f.movStuck ? Math.min(0.12, mv(S.movIn, C.movIn)) : mv(S.movIn, C.movIn)
   S.movOut = mv(S.movOut, C.movOut)
   if (C.mu !== null) S.muPosCmd = C.mu
-  S.mu = mv(S.mu, S.muPosCmd, 15)
+  S.mu = mv(S.mu, S.muPosCmd, tv('mu'))
   if (C.bd !== null) S.bd = C.bd
 
   // process: loop energy balance
@@ -2503,7 +2593,7 @@ lb(panel, 'HCT control panel', [0, 2.2, 0], () => `${S.hoa} · ${stName()}`)
 // ------------------------------------------------------------------ 13. visuals from the state, every frame
 let visLevel = S.level, sprayA = 0, airA = 0, procA = 0, fanAng = 0
 lab.onTick((sdt, lab, dt) => {
-  simulate(sdt)
+  if (!frozen()) simulate(sdt)
   fanAng += sdt * S.fan * DES.rpm / 60 * Math.PI * 2       // drawn at the real computed speed, whatever the simulation clock
   fanRot.rotation.y = fanAng
   for (const [v, p] of [[movIn, S.movIn], [movOut, S.movOut], [muValve, S.mu]]) { v.disc.rotation.y = p * Math.PI / 2; v.ind.rotation.y = p * Math.PI / 2 }
@@ -2614,7 +2704,7 @@ ui.innerHTML = `
   <div class="chips" id="chips"></div>
 </div>
 <div id="left" class="hud panel">
-  <div class="tabs"><button data-t="seq" class="act">Sequence §5</button><button data-t="fail">Failures §6</button><button data-t="eq">Equipment</button></div>
+  <div class="tabs"><button data-t="seq" class="act">Sequence §5</button><button data-t="fail">Failures §6</button><button data-t="eq">Equipment</button><button data-t="tim">Timers</button></div>
   <div class="tabbody" id="tab-seq">
     <div class="seqctl"><button id="bPlay" class="grow act">▶ Play sequence</button><button id="bMode">Step by step</button></div>
     <div class="seqctl"><button id="bPrev">◀ Prev</button><button id="bNext" class="grow">Start ▶</button><button id="bRestart" title="restart">↺</button></div>
@@ -2627,6 +2717,7 @@ ui.innerHTML = `
     <p class="note">Inject a failure while the HCT runs. The controller reacts as written in SoO §5 and §6; the event log below says what happened and the computed effect.</p>
     <div class="fails" id="fails"></div>
   </div>
+  <div class="tabbody" id="tab-tim" style="display:none"></div>
   <div class="tabbody eqlist" id="tab-eq" style="display:none"><div id="eqs"></div><p class="note">Click equipment in the 3D view or here. In AUTO (Remote) a local command has no effect: CPOS is in control. Turn the control panel selector to MANUAL to drive each item with its local push buttons (§5 Local Manual Operation).</p></div>
 </div>
 <div id="right" class="hud panel">
@@ -2640,6 +2731,7 @@ ui.innerHTML = `
     <span>Condenser flow</span><span id="rFlow"></span>
   </div>
   <div class="bar"><div id="rQBar" style="background:#d2462a"></div></div>
+  <h4>Running timers</h4><div id="tmr"></div>
   <hr>
   <div class="grid">
     <span>Fan</span><span id="rFan"></span>
@@ -2662,7 +2754,6 @@ ui.innerHTML = `
   <div class="seqctl" style="margin-top:10px"><button id="bStart" class="grow">CPOS start</button><button id="bStop" class="grow">CPOS stop</button><button id="bReset">Reset</button></div>
   <h4>Simulation clock <span class="mono" id="rClock" style="float:right;text-transform:none;letter-spacing:0;color:#161616"></span></h4>
   <div class="speed" id="speed"></div>
-  <h4>Timers</h4><div class="timers" id="timers"></div>
   <h4>Alarms</h4><div class="alarms" id="alarms"></div>
   <hr>
   <details class="how"><summary>How it is computed</summary>
@@ -2732,16 +2823,16 @@ $('#speed').onclick = (e) => { const b = e.target.closest('button'); if (b) { se
 function setSpeed(s) { SIM.speed = s; ui.querySelectorAll('[data-s]').forEach((b) => b.classList.toggle('act', Number(b.dataset.s) === s)) }
 function resetFaults() {
   for (const k in S.fail) S.fail[k] = false
-  S.power.pri = true; S.power.sec = true
+  S.power.pri = true; S.power.sec = true; if (S.power.src === 'PRI') S.power.xfer = 0
   if (S.st === 'LOCKOUT') setState('STANDBY', 'Operator reset: lockout cleared, HCT back to auto stand-by, ready for CPOS')
   renderFails(); log('Operator reset: injected failures cleared', 'ok')
 }
-ui.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => { ui.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('act', x === b)); for (const t of ['seq', 'fail', 'eq']) $(`#tab-${t}`).style.display = t === b.dataset.t ? '' : 'none' })
+ui.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => { ui.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('act', x === b)); for (const t of ['seq', 'fail', 'eq', 'tim']) $(`#tab-${t}`).style.display = t === b.dataset.t ? '' : 'none' })
 const hms = (t) => { const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = Math.floor(t % 60); return `${h > 0 ? h + ':' : ''}${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` }
 function renderLog() { const el = $('#log'); if (el) el.innerHTML = LOG.slice(-4).reverse().map((e) => `<div class="e ${e.cls}"><span class="tm">${hms(e.t)}</span>${e.msg}</div>`).join('') }
 
 const FAILS = [
-  { k: 'power', ref: '§6.1', t: 'Power loss (primary)', p: 'Fan and pumps come off. ATS transfers to the genset, PLC boots 60 s, MOVs auto close, HCT back to stand-by and CPOS calls it again.', on: () => { S.power.pri = false }, off: () => { S.power.pri = true }, is: () => !S.power.pri && S.power.sec },
+  { k: 'power', ref: '§6.1', t: 'Power loss (primary)', p: 'Fan and pumps come off. The ATS transfers to the genset in 15 s, the PLC boots 60 s, MOVs auto close, HCT back to stand-by and CPOS calls it again.', on: () => { S.power.pri = false }, off: () => { S.power.pri = true }, is: () => !S.power.pri && S.power.sec },
   { k: 'bms', ref: '§6.2', t: 'BMS / CPOS failure', p: 'Communication lost: the unit stays operational on its last command; operational alarm.', f: 'bms' },
   { k: 'vfd', ref: '§6.3', t: 'VFD failure', p: 'Fan shuts down with both circulation pumps. The HCT cannot operate until the VFD fault is reset.', f: 'vfd' },
   { k: 'pf', ref: '§6.4', t: 'Power fail, both sources', p: 'Primary and secondary fail: the HCT cannot start. Clearing it means trouble-shooting done: PLC boots to auto stand-by.', on: () => { S.power.pri = false; S.power.sec = false }, off: () => { S.power.pri = true; S.power.sec = true }, is: () => !S.power.pri && !S.power.sec },
@@ -2758,7 +2849,7 @@ const FAILS = [
   { k: 'pump1', ref: '§5', t: 'Circulation pump P-1 failure', p: 'Permissive lost for a new start; while running wet, one pump less means about 30 % less wet capacity.', f: 'pump1' },
 ]
 const RESET = {
-  power: { r: ['Automatic: the ATS moves to the genset, the PLC boots 60 s and the HCT returns to auto stand-by.', 'If CPOS was running, CPOS calls the HCT again by itself.', 'Click the card again to bring utility power back.'] },
+  power: { r: ['Automatic: the ATS moves to the genset after 15 s, the PLC boots 60 s and the HCT returns to auto stand-by.', 'If CPOS was running, CPOS calls the HCT again by itself.', 'Click the card again to bring utility power back. The ATS returns to it after 300 s.'] },
   bms: { r: ['While active, the unit keeps its last command and CPOS start / stop are ignored.', 'Click the card again to restore communication.', 'CPOS start / stop work again.'] },
   vfd: { r: ['The HCT is in LOCKOUT.', 'Press Reset (right panel) or Clear all: the VFD fault clears, the HCT goes to stand-by.', 'CPOS still calls it, so the HCT restarts by itself. If CPOS was stopped, press CPOS start.'] },
   pf: { r: ['The HCT cannot start while both sources are down.', 'Click the card again (trouble-shooting done): the PLC boots 60 s to auto stand-by.', 'Press CPOS start if CPOS is not already running.'] },
@@ -2846,10 +2937,10 @@ function cardInfo(e) {
   switch (e.kind) {
     case 'fan': return `${fmt(S.fan * DES.rpm)} rpm · ${fmt(S.fan * DES.hz, 1)} Hz · ${fmt(S.fanKW, 1)} kW · airflow ${fmt(S.air)} m³/s`
     case 'pump': return `Spray ${fmt(S.p[e.i].run * DES.spray)} l/s · ${fmt(S.p[e.i].run * DES.pumpKW * 0.92, 1)} kW · constant speed`
-    case 'mov': return e.id === 'mu' ? `Make-up ${fmt(S.makeup, 1)} m³/h (float + MOV) · supply ${S.fail.makeup ? 'FAILED' : 'available'}` : `Condenser flow ${fmt(S.flow, 1)} l/s · travel 35 s`
+    case 'mov': return e.id === 'mu' ? `Make-up ${fmt(S.makeup, 1)} m³/h (float + MOV) · supply ${S.fail.makeup ? 'FAILED' : 'available'}` : `Condenser flow ${fmt(S.flow, 1)} l/s · travel ${TP.movT} s`
     case 'bd': return `Blowdown ${fmt(S.bdFlow, 1)} m³/h · ${fmt(S.condV)} µS/cm (opens > 1,500, closes < 1,200)`
     case 'sensor': return `Reading ${S.fail[e.key] ? 'FAULT' : sensorVal(e.key)}`
-    case 'vib': return S.fail.vib ? `Active ${fmt(S.vibT)} s of ${fmt(S.vibLimit)} s before shutdown` : 'Normal'
+    case 'vib': return S.fail.vib ? `Active ${fmt(S.vibT)} s of ${fmt(tv('vib'))} s before shutdown` : 'Normal'
     case 'ewlc': return `Level ${fmt(S.level, 1)} % · LL ${LV.LL} · L ${LV.L} · H ${LV.H}`
     case 'float': return `Holds the operating level (${LV.OP} %)`
     case 'panel': return `Source ${S.power.src === 'PRI' ? 'primary' : 'secondary / genset'}${S.power.boot > 0 ? ` · booting ${fmt(S.power.boot)} s` : ''} · ${stName()}`
@@ -2933,16 +3024,8 @@ function hud(dt) {
   set('rCond', S.fail.cond ? 'FAULT' : `${fmt(S.condV)} µS/cm`)
   set('vDb', S.fail.amb ? 'FAULT' : `${fmt(S.amb.db, 1)} °C`); set('vRh', `${fmt(S.amb.rh)} %`); set('rWb', `${fmt(S.wbt, 1)} °C`)
   set('vLd', `${fmt(S.load * S.carry)} kW${S.share ? ' · shared w/ HCT-02' : ''}`); set('vSp', `${fmt(S.sp, 1)} °C`)
-  set('rClock', `${hms(S.t)}  ·  ${SIM.speed}×`)
-  const tm = []
-  if (S.st === 'START_MOV') tm.push(`MOV travel ${fmt(S.stT)} s · fault at 60 s`)
-  if (S.st === 'START_VFD') tm.push(`VFD feedback ${fmt(S.stT)} s · fault at 20 s`)
-  if (S.st === 'RUN') { tm.push(`Running ${hms(S.runT)} · stabilisation ${fmt(Math.min(S.stabT, 540) / 60, 1)} / 9 min`); if (S.maxFanT > 0) tm.push(`Max fan, above SP ${fmt(S.maxFanT)} / 60 s → wet`); if (S.minFanT > 0) tm.push(`Min fan, below SP ${fmt(S.minFanT)} / 60 s → dry`) }
-  if (S.fail.vib && S.st === 'RUN') tm.push(`Vibration ${fmt(S.vibT)} / ${fmt(S.vibLimit)} s → shutdown`)
-  if (S.st === 'STANDBY') tm.push(S.exT >= 0 ? `Pump exercise ${fmt(S.exT / 60, 1)} / 10 min` : `Idle timer ${fmt(S.idleT / 3600, 1)} h / ${fmt(S.idlePeriod / 3600)} h`)
-  if (S.power.boot > 0) tm.push(`PLC boot ${fmt(S.power.boot)} s`)
-  const tmH = tm.join('<br>') || '<span style="color:#bebcb6">none</span>'
-  if (hud.tm !== tmH) { $('#timers').innerHTML = tmH; hud.tm = tmH }
+  set('rClock', `${hms(S.t)}  ·  ${frozen() ? 'held' : `${SIM.speed}×`}`)
+  tmHud()
   const al = Object.values(S.alarms)
   const alH = al.length ? al.map((a) => `<div class="alarm ${a.sev}">${a.text}</div>`).join('') : '<span style="color:#bebcb6;font-size:11.5px">No active alarms</span>'
   if (hud.al !== alH) { $('#alarms').innerHTML = alH; hud.al = alH }
@@ -3024,7 +3107,7 @@ const STEPS = [
     enter() { cposStop() }, until: () => S.st === 'STANDBY',
     view: HOME, set: { xray: 1, labels: 1, cut: 'off', explode: 0 } },
   { n: '10', ref: '§5 Idle mode', t: 'Stand-by: pumps exercised every 3 days.', s: 'While idle, the HMI timer runs both circulation pumps for a 10 minute cycle every 2 to 3 days (adjustable). A CPOS start stops the exercise and resets the timer.', speed: 20, hold: 4,
-    enter() { S.idleT = S.idlePeriod - 15; S.exDone = false }, until: () => S.exDone,
+    enter() { S.idleT = tv('idle') - 15; S.exDone = false }, until: () => S.exDone,
     view: { az: 18, el: 12, dist: 2.4, target: [0, 4.0, 0] }, set: { xray: 0, labels: 1, cut: 'A', explode: 0 } },
 ]
 const SEQ = { i: -1, playing: false, stepMode: false, phase: 'idle', hold: 0, snaps: [], userSpeed: false }
@@ -3038,7 +3121,7 @@ function applyStepLook(st) {
 }
 function enterStep(i) {
   pendingFx.length = 0; select(null)
-  SEQ.i = i; SEQ.phase = 'run'; SEQ.hold = 0; SEQ.rt = 0
+  SEQ.i = i; SEQ.phase = 'run'; SEQ.hold = 0; SEQ.rt = 0; SEQ.thaw = false
   const st = STEPS[i]
   SEQ.snaps[i] = snapshot()
   st.enter()
@@ -3103,7 +3186,7 @@ $('#bPrev').onclick = () => { if (SEQ.i >= 0) jumpTo(Math.max(0, SEQ.i - 1)) }
 $('#bRestart').onclick = () => { SEQ.snaps = []; SEQ.i = -1; jumpTo(0) }
 
 // ------------------------------------------------------------------ go
-setSpeed(1); syncInputs(); renderFails(); updateEqList(); renderSteps()
+tmInit(); setSpeed(1); syncInputs(); renderFails(); updateEqList(); renderSteps()
 lab.target.labels = 1; syncDisp()
 log('Model ready. Press Play sequence, or click any equipment to inspect it.', 'ok')
 lab.start()

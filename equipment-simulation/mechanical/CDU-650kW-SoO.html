@@ -1972,11 +1972,84 @@ for (let i = 1; i < 4; i++) reg(`cdu${i + 1}`, units[i], { name: `CDU-0${i + 1}`
 const DES = { Q: 650, F: 15.7, dP: 200, H0: 380, kp: 0.268, Rint: 0.4625, Rb: 5.6, UA: 216.7, cS: 4.16, cP: 4.18, Fmax: 18, Fmin: 282.3 / 60, Ftot: 47.1, eta: 0.72 }
 function dewPoint(T, RH) { const a = 17.62, b = 243.12, g = Math.log(Math.max(1, RH) / 100) + a * T / (b + T); return b * g / (a - g) }
 function freshUnit(i) { return { i, st: 'OFF', stT: 0, runT: 0, n: 0, tn: 0, b: 0, tb: 0, Fc: 0, F: 0, Tsup: 30, Tpo: 30, Q: 0, Fp: 0, Fe: 0, Fb: 0, kw: 0, duty: 0, lat: '', anti: false, spEff: 37.8, c: { n: 0.8, b: 0 } } }
+// ---- timer table; the CDU SoO gives only the ATS delays and the EPIV bus watchdog, the rest is marked
+const TDEF = [
+  { k: 'ats12', n: 'ATS transfer, Source I to II', v: 0, u: 's', lo: 0, hi: 600, src: 'SoO §3.9', end: 'supply from Source II; completes even if Source I returns' },
+  { k: 'ats21', n: 'ATS return, Source II to I', v: 0, u: 's', lo: 0, hi: 3600, src: 'SoO §3.9', end: 'back on Source I; at once if Source II fails' },
+  { k: 'wd', n: 'EPIV bus watchdog', v: 120, u: 's', lo: 1, hi: 3600, src: 'SoO rev. log 39', end: 'bus fail action 0 (none): the EPIV keeps its position' },
+  { k: 'ma2', n: 'Bypass MA2 full stroke', v: 35, u: 's', lo: 5, hi: 300, src: 'SRC24A-MF data sheet', end: 'bypass in position' },
+  { k: 'epiv', n: 'EPIV full stroke', v: 90, u: 's', lo: 5, hi: 300, src: 'assumed', end: 'EPIV in position' },
+  { k: 'ramp', n: 'Pump ramp, 0 to 50 Hz', v: 50, u: 's', lo: 5, hi: 300, src: 'assumed', end: 'pump at the commanded frequency' },
+  { k: 'lowF', n: 'Secondary flow too low', v: 30, u: 's', lo: 1, hi: 600, src: 'assumed', end: 'group alarm L2, no shutdown in hot standby' },
+  { k: 'pcap', n: 'Pump at 50 Hz, dP or flow below set point', v: 60, u: 's', lo: 1, hi: 600, src: 'assumed', end: 'group alarm L3, the CDU keeps running' },
+  { k: 'cap', n: 'EPIV at maximum, supply above set point', v: 60, u: 's', lo: 1, hi: 600, src: 'assumed', end: 'group alarm L3, the CDU keeps running' },
+  { k: 'hiT', n: 'Supply above set point + 2 K', v: 30, u: 's', lo: 1, hi: 600, src: 'assumed', end: 'group alarm L3, the CDU keeps running' },
+]
+// ---- timers: one table (TDEF) drives the solver, the Running timers panel and the Timers tab
+// TDEF row: k, n name, v default, u unit, lo, hi, src SoO section or 'assumed', end what happens at the end, lim true = a limit, not a delay
+const TMUL = { s: 1, min: 60, h: 3600, days: 86400 }
+const TBY = Object.fromEntries(TDEF.map((d) => [d.k, d])), TP = Object.fromEntries(TDEF.map((d) => [d.k, d.v]))
+const tv = (k) => TP[k] * TMUL[TBY[k].u]
+const mk = (k, ...clear) => { S.mk[k] = S.t; clear.forEach((c) => delete S.mk[c]) }
+const since = (a, b) => S.mk[a] !== undefined && S.mk[b] !== undefined && S.mk[b] >= S.mk[a] ? S.mk[b] - S.mk[a] : null
+const TT = (k, el, label, total) => ({ k, el, label: label || TBY[k].n, total: total ?? tv(k) })
+const p2 = (v) => String(Math.floor(v)).padStart(2, '0')
+const durT = (s, tot) => tot < 600 ? fmt(s, tot < 20 ? 1 : 0) : tot < 7200 ? `${p2(s / 60)}:${p2(s % 60)}` : `${Math.floor(s / 3600)}:${p2(s / 60 % 60)}:${p2(s % 60)}`
+const durU = (tot) => tot < 600 ? 's' : tot < 7200 ? 'min' : 'h'
+const srcT = (d) => d.src === 'assumed' ? '<em>assumed</em>' : d.src
+// the clock stands still while a finished step is held for reading; any operator action releases it
+const frozen = () => SEQ.i >= 0 && !SEQ.thaw && (SEQ.phase === 'hold' || SEQ.phase === 'wait')
+const tmC = {}
+const tmSet = (id, h) => { if (tmC[id] !== h) { tmC[id] = h; $(id).innerHTML = h } }
+function tmHud() {
+  const L = timers()
+  tmSet('#tmr', (frozen() ? '<div class="tmhold">Clock held while you read this step</div>' : '') + (L.map((t) => { const d = TBY[t.k], over = d.lim && t.el > t.total, a = d.lim ? t.el : Math.min(t.el, t.total)
+    return `<div class="tmr${over ? ' over' : ''}"><div><span>${t.label}</span><b>${durT(a, t.total)} / ${durT(t.total, t.total)} ${durU(t.total)}</b></div><i><u style="width:${(clamp(a / Math.max(t.total, 0.01)) * 100).toFixed(1)}%"></u></i><small>${srcT(d)} · ${d.end}</small></div>` }).join('') || '<div class="tmnone">No timer runs.</div>') + timerNotes().map((q) => `<div class="tmnone">${q}</div>`).join(''))
+  if ($('#tab-tim').style.display !== 'none') tmSet('#tmev', events().map(([l, soo, v]) => `<tr><td>${l}</td><td>${soo || 'not given'}</td><td><b>${v === null ? '–' : v < 600 ? `${fmt(v, v < 20 ? 1 : 0)} s` : `${durT(v, 700)} min`}</b></td></tr>`).join(''))
+}
+function tmRows() {
+  $('#tmdef').innerHTML = TDEF.map((d) => `<div class="tdef"><div><b>${d.n}</b><span>${srcT(d)}</span></div><small>${d.end}</small><div class="v"><input type="number" data-tk="${d.k}" value="${TP[d.k]}" min="${d.lo}" max="${d.hi}" step="any" aria-label="${d.n}"><span>${d.u}</span>${TP[d.k] !== d.v ? `<button data-tr="${d.k}">Reset to ${d.v}</button>` : ''}</div></div>`).join('')
+}
+function tmInit() {
+  const css = document.createElement('style'); css.textContent = `.tmr{font-size:11.5px;margin-bottom:8px}.tmr div{display:flex;justify-content:space-between;gap:8px}.tmr b{font:500 11px 'JetBrains Mono',monospace;white-space:nowrap}.tmr i{display:block;height:4px;border-radius:2px;background:var(--ui-line);margin:3px 0 2px;overflow:hidden}.tmr i u{display:block;height:100%;background:#24539f}.tmr.over i u{background:var(--bad)}.tmr.over b{color:var(--bad)}.tmr small,.tdef small{display:block;font-size:10.5px;line-height:1.35;color:var(--ui-mute)}#tmr{min-height:62px}#tmr em,.tdef em{font-style:normal;color:#86590a}.tmnone{font-size:11.5px;color:var(--ui-mute);line-height:1.5}.tmhold{font-size:11px;color:#24539f;margin-bottom:5px}
+.tdef{padding:8px 0;border-bottom:1px solid var(--ui-line)}.tdef>div:first-child{display:flex;justify-content:space-between;gap:8px;font-size:12px}.tdef b{font-weight:500}.tdef>div:first-child span{font-size:10.5px;color:var(--ui-mute);white-space:nowrap}.tdef .v{display:flex;align-items:center;gap:6px;margin-top:4px;font-size:11.5px}.tdef input{width:74px;padding:3px 6px;border:1px solid var(--ui-line);border-radius:5px;font:500 11.5px 'JetBrains Mono',monospace;background:#fff;color:inherit}.tdef button{padding:3px 7px;font-size:11px}
+.tmev{width:100%;border-collapse:collapse;font-size:11.5px}.tmev th{text-align:left;font-weight:500;color:var(--ui-mute);font-size:10.5px}.tmev td{padding:4px 4px 4px 0;border-top:1px solid var(--ui-line);vertical-align:top}.tmev td:nth-child(n+2),.tmev th:nth-child(n+2){text-align:right;white-space:nowrap;padding-left:8px}.tmev b{font-weight:500;font-family:'JetBrains Mono',monospace}`; document.head.appendChild(css)
+  $('#tab-tim').innerHTML = `<h4 style="margin-top:4px">Event times</h4><table class="tmev"><thead><tr><th>Event</th><th>SoO</th><th>Simulated</th></tr></thead><tbody id="tmev"></tbody></table><p class="note">Counted on the simulation clock from the last trigger. These are simulation results, not test data.</p><h4>All timers</h4><p class="note">The source is shown for each timer. <span style="color:#86590a">Assumed</span> means that the documents give no value. A change acts at once.</p><div id="tmdef"></div><div class="seqctl" style="margin-top:10px"><button id="tmAll" class="grow">Reset all timers to default</button></div>`
+  tmRows()
+  $('#tmdef').onchange = (e) => { const k = e.target.dataset.tk; if (!k) return; const d = TBY[k], v = Number(e.target.value); if (e.target.value !== '' && Number.isFinite(v)) { TP[k] = clamp(v, d.lo, d.hi); log(`Timer changed: ${d.n} = ${TP[k]} ${d.u} (default ${d.v} ${d.u})`, 'fx') } tmRows() }
+  $('#tmdef').onclick = (e) => { const k = e.target.dataset.tr; if (k) { TP[k] = TBY[k].v; tmRows() } }
+  $('#tmAll').onclick = () => { TDEF.forEach((d) => { TP[d.k] = d.v }); tmRows(); log('All timers back to default', 'ok') }
+  const thaw = (e) => { if (e.target.closest && e.target.closest('#right, #card, #tab-fail')) SEQ.thaw = true }
+  document.addEventListener('click', thaw, true); document.addEventListener('input', thaw, true)
+}
+function timers() {
+  const L = [], u = S.U[0]
+  if (S.pw.x > 0) L.push(TT(S.pw.src === 'I' ? 'ats12' : 'ats21', S.pw.x))
+  if (S.wd > 0 && S.wd < tv('wd')) L.push(TT('wd', S.wd))
+  if (u.st === 'START') L.push(TT('ramp', u.n * tv('ramp'), `Pump PP${u.duty + 1} ramps up to ${fmt(u.tn * 50)} Hz`, Math.max(0.1, u.tn * tv('ramp'))))
+  if (u.st === 'OFF' && u.n > 0.01) L.push(TT('ramp', Math.max(0, (u.n0 || 1) - u.n) * tv('ramp'), 'Pump ramps down to stop', (u.n0 || 1) * tv('ramp')))
+  for (const k of ['lowF', 'pcap', 'cap', 'hiT']) if (S.tm[k] > 0 && S.tm[k] <= tv(k)) L.push(TT(k, S.tm[k]))
+  return L
+}
+function timerNotes() {
+  const u = S.U[0], T = [], fc = u.st === 'OFF' ? 0 : u.Fc
+  if (u.st === 'RUN') T.push(`Running for ${hms(u.runT)}`)
+  if (Math.abs(u.b - u.tb) > 0.005) T.push(`MA2 moves ${fmt(u.b * 100)} to ${fmt(u.tb * 100)} %`)
+  if (Math.abs(u.F - fc) > 0.05 && !S.fail.epiv) T.push(`EPIV moves ${fmt(u.F * 60)} to ${fmt(fc * 60)} l/min`)
+  if (S.pp3) T.push(`Make-up ${fmt(S.Pin, 2)} to 0.70 bar`)
+  if (S.wd >= tv('wd')) T.push('EPIV watchdog expired: position held')
+  return T
+}
+const events = () => [
+  ['Source I lost to Source II', '0 s', since('lost', 'ats')], ['Source I back to ATS return', '0 s', since('back', 'ret')], ['EPIV bus lost to watchdog', '120 s', since('wdS', 'wdE')],
+  ['Start command to CDU-01 running', '', since('run', 'ok')], ['Make-up pump PP3 run', '', since('muS', 'muE')],
+]
+const FDB = 0.5   // l/s, flow deadband; the SoO names a deadband for flow but gives no value (assumed)
 function freshState() {
   return {
     t: 0, ctl: 'MON', localOn: true, bms: false, mode: 'AUTO', ctrlMode: 'DP', anti: true,
     load: 1600, loadT: 1600, qIT: 0, Tpi: 34.8, TpiT: 34.8, room: { T: 24, RH: 50 }, sp: 37.8, dpSP: 200, flowSP: 47.1, minHz: 40,
-    pw: { I: true, II: true, src: 'I' }, fire: false, dewDemo: false,
+    mk: {}, wd: 0, pw: { I: true, II: true, src: 'I', x: 0 }, fire: false, dewDemo: false,
     U: [0, 1, 2, 3].map(freshUnit), G: { n: 0.8, b: 0 }, dP: 0, Fsys: 0, Tret: 30, Tmix: 30,
     Pin: 0.7, pp3: false, tank: 100, vent: 0, muCycles: 0, lowWater: false,
     fail: { pp1: false, pp2: false, vfd: false, leak: false, water: false, epiv: false, pfilt: false, sfilt: false, tsen1: false, tsenAll: false, psen: false, fsen: false, comm: false, ctrl: false, pwr: false, cdu2: false, cdu3: false, cdu4: false },
@@ -1984,7 +2057,7 @@ function freshState() {
   }
 }
 let S = freshState()
-window.__cdu = { get S() { return S }, ff: (sec) => fastForward(sec), view: () => viewNow(), clash, go: (v) => goView(v, 0.01) }   // hooks for testing
+window.__cdu = { get S() { return S }, timers: () => timers(), events: () => events(), tp: TP, seq: () => SEQ, jump: (i) => jumpTo(i), ff: (sec) => fastForward(sec), view: () => viewNow(), clash, go: (v) => goView(v, 0.01) }   // hooks for testing
 const SIM = { speed: 1 }
 const LOG = []
 function log(msg, cls = '') { LOG.push({ t: S.t, msg, cls }); if (LOG.length > 120) LOG.shift(); renderLog() }
@@ -1999,7 +2072,7 @@ const Fmax0 = () => DES.Fmax * (S.fail.pfilt ? 0.5 : 1)
 // three supply sensors TT6-TT8 on CDU-01: average, a sensor more than 0.5 K from the median is excluded; null when all failed
 function tSens() { const u = S.U[0]; return [S.fail.tsen1 || S.fail.tsenAll ? null : u.Tsup + 0.04, S.fail.tsenAll ? null : u.Tsup - 0.03, S.fail.tsenAll ? null : u.Tsup + 0.01] }
 function tMeas() { const v = tSens().filter((q) => q !== null); if (!v.length) return null; const md = [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)]; const ok = v.filter((q) => Math.abs(q - md) <= 0.5); return ok.reduce((a, b) => a + b, 0) / ok.length }
-function powered0() { return !!S.pw.src && !S.fail.pwr }
+function powered0() { return (S.pw.src === 'I' ? S.pw.I : S.pw.II) && !S.fail.pwr }
 function l1Reason(i) {
   if (i > 0) return S.fail[`cdu${i + 1}`] ? 'inverter malfunction' : ''
   const f = S.fail
@@ -2048,14 +2121,21 @@ function step(dt) {
   S.t += dt
   const f = S.fail
   S.load = approach(S.load, S.loadT, 15, dt); S.Tpi = approach(S.Tpi, S.TpiT, 40, dt)
-  S.pw.src = S.pw.I ? 'I' : S.pw.II ? 'II' : ''
+  // ATS (§3.9): auto transfer, auto return; commit: a started transfer completes; source seek: no return delay when Source II fails
+  const W = S.pw
+  if (!W.I && !W.lostI) mk('lost', 'ats'); if (W.I && W.lostI) mk('back', 'ret'); W.lostI = !W.I
+  if (W.src === 'I') { if (W.II && (!W.I || W.x > 0)) { W.x += dt; if (W.x > tv('ats12')) { W.src = 'II'; W.x = 0; mk('ats') } } else W.x = 0 }
+  else if (!W.II) { W.x = 0; if (W.I) { W.src = 'I'; mk('ret') } }
+  else if (W.I) { W.x += dt; if (W.x > tv('ats21')) { W.src = 'I'; W.x = 0; mk('ret') } } else W.x = 0
+  // the controller is silent on the valve bus: the EPIV watchdog runs, its fail action is "none" (SoO revision log 39)
+  if (f.ctrl) { if (S.wd === 0) mk('wdS', 'wdE'); const w0 = S.wd; S.wd += dt; if (w0 < tv('wd') && S.wd >= tv('wd')) { mk('wdE'); log(`EPIV bus watchdog ${TP.wd} s expired: fail action "none", the EPIV keeps its position`, 'fx') } } else S.wd = 0
   const anyRun = S.U.some((u) => u.st === 'RUN' || u.st === 'START')
   S.qIT = approach(S.qIT, anyRun ? S.load : 0, 60, dt)
   // flow mode needs the flow sensor (§3.6.4): fall back to dP
   if (S.ctrlMode === 'FLOW' && f.fsen) { S.ctrlMode = 'DP'; log('Flow sensor failure in flow mode: CDU switches to differential pressure control (§3.6.4)', 'no') }
   // group controller: the host distributes the max-demand requirement to all units (§3.6.2)
   const grp = S.U.filter((u) => u.st === 'RUN' && !(u.i === 0 && (f.comm || f.ctrl || f.psen || S.mode === 'MAN')))
-  if (grp.length) { if (S.ctrlMode === 'DP') ctlStep(S.G, S.dP, S.dpSP, 3, 0.0006, 0.003, dt); else ctlStep(S.G, S.Fsys, S.flowSP, 0.5, 0.004, 0.02, dt) }
+  if (grp.length) { if (S.ctrlMode === 'DP') ctlStep(S.G, S.dP, S.dpSP, 3, 0.0006, 0.003, dt); else ctlStep(S.G, S.Fsys, S.flowSP, FDB, 0.004, 0.02, dt) }
   else { S.G.n = Math.max(nMin(), Math.min(S.G.n, 1)); S.G.b = 0 }
   for (const u of S.U) {
     const i = u.i, pow = i === 0 ? powered0() : true, cmd = unitCmd(i)
@@ -2066,17 +2146,17 @@ function step(dt) {
     u.stT += dt
     if (frozen) { /* everything holds */ }
     else if (!pow) { if (u.st !== 'OFF') { u.st = 'OFF'; u.stT = 0 } u.n = approach(u.n, 0, 2, dt) }      // EPIV and bypass hold their last position (§3.7)
-    else if (!run) { if (u.st !== 'OFF') { u.st = 'OFF'; u.stT = 0; if (i === 0) log(u.lat ? `CDU-01 stopped: ${u.lat}` : 'CDU-01 powered off: valves to the lower limit, pump ramps down (§3.1.2, §3.7)', u.lat ? 'bad' : 'ok') } u.n = rate(u.n, 0, 0.02 * dt); u.F = rate(u.F, 0, DES.Fmax / 90 * dt); u.Fc = 0; u.b = rate(u.b, 0, dt / 90); u.c = { n: S.G.n, b: 0 } }
+    else if (!run) { if (u.st !== 'OFF') { u.st = 'OFF'; u.stT = 0; u.n0 = u.n; if (i === 0) log(u.lat ? `CDU-01 stopped: ${u.lat}` : 'CDU-01 powered off: valves to the lower limit, pump ramps down (§3.1.2, §3.7)', u.lat ? 'bad' : 'ok') } u.n = rate(u.n, 0, dt / tv('ramp')); u.F = rate(u.F, 0, DES.Fmax / tv('epiv') * dt); u.Fc = 0; u.b = rate(u.b, 0, dt / tv('ma2')); u.c = { n: S.G.n, b: 0 } }
     else {
-      if (u.st === 'OFF') { u.st = 'START'; u.stT = 0; u.Fc = DES.Fmin; if (i === 0) log(`CDU-01 power on (${S.ctl === 'LOCAL' ? 'Local mode' : 'Monitoring mode: local and BMS start'}): duty pump PP${u.duty + 1} starts (§3.1.1)`, 'ok') }
+      if (u.st === 'OFF') { u.st = 'START'; u.stT = 0; u.Fc = DES.Fmin; if (i === 0) mk('run', 'ok'); if (i === 0) log(`CDU-01 power on (${S.ctl === 'LOCAL' ? 'Local mode' : 'Monitoring mode: local and BMS start'}): duty pump PP${u.duty + 1} starts (§3.1.1)`, 'ok') }
       // duty / standby pump: a faulty duty pump hands over to the healthy standby pump
       if (i === 0) { const bad = [f.pp1, f.pp2]; if (bad[u.duty] && !bad[1 - u.duty]) { u.duty = 1 - u.duty; u.n = 0; log(`Pump PP${2 - u.duty} fault: standby pump PP${u.duty + 1} takes over`, 'no') } }
       const solo = i === 0 && f.comm, hold = i === 0 && f.psen, man = i === 0 && S.mode !== 'AUTO'
-      if (u.st === 'START') { u.tn = Math.max(nMin(), S.G.n); u.tb = 0; if (u.n >= u.tn - 0.01) { u.st = 'RUN'; u.stT = 0; u.c = { n: u.n, b: 0 }; if (i === 0) log('CDU-01 running: secondary control and supply temperature control active (§3.3)', 'ok') } }
-      else if (solo) { if (S.ctrlMode === 'DP' || f.fsen) ctlStep(u.c, S.dP, S.dpSP, 3, 0.0006, 0.003, dt); else ctlStep(u.c, u.Fe * 3, S.flowSP, 0.5, 0.004, 0.02, dt); u.tn = u.c.n; u.tb = u.c.b }
+      if (u.st === 'START') { u.tn = Math.max(nMin(), S.G.n); u.tb = 0; if (u.n >= u.tn - 0.01) { u.st = 'RUN'; u.stT = 0; u.c = { n: u.n, b: 0 }; if (i === 0) mk('ok'); if (i === 0) log('CDU-01 running: secondary control and supply temperature control active (§3.3)', 'ok') } }
+      else if (solo) { if (S.ctrlMode === 'DP' || f.fsen) ctlStep(u.c, S.dP, S.dpSP, 3, 0.0006, 0.003, dt); else ctlStep(u.c, u.Fe * 3, S.flowSP, FDB, 0.004, 0.02, dt); u.tn = u.c.n; u.tb = u.c.b }
       else if (!hold) { u.tn = S.G.n; u.tb = S.G.b }
       if (man) { if (S.man.hz !== null) u.tn = S.man.hz / 50; if (S.man.byp !== null) u.tb = S.man.byp / 100 }
-      u.n = rate(u.n, u.tn, 0.02 * dt); u.b = rate(u.b, u.tb, dt / 90)
+      u.n = rate(u.n, u.tn, dt / tv('ramp')); u.b = rate(u.b, u.tb, dt / tv('ma2'))
       if (u.st === 'RUN') u.runT += dt
       // supply temperature PID on the EPIV allocated flow, deadband ±0.5 K, min 282.3 l/min (§3.3.1); anti-condensation (§3.4)
       const Tm = i === 0 ? tMeas() : u.Tsup, dew = dewPoint(S.room.T, S.room.RH)
@@ -2086,7 +2166,7 @@ function step(dt) {
       if (man && S.man.epiv !== null) u.Fc = S.man.epiv / 100 * DES.Fmax
       else if (u.st === 'RUN' && Tm !== null && Math.abs(Tm - sp) > 0.5) u.Fc = clamp(u.Fc + 0.06 * (Tm - sp) * dt, fmin, fmx)
       else u.Fc = clamp(u.Fc, fmin, Math.max(fmin, fmx))
-      if (!(i === 0 && f.epiv)) u.F = rate(u.F, u.Fc, DES.Fmax / 90 * dt)
+      if (!(i === 0 && f.epiv)) u.F = rate(u.F, u.Fc, DES.Fmax / tv('epiv') * dt)
     }
   }
   hydraulics()
@@ -2098,8 +2178,8 @@ function step(dt) {
   S.Pin = clamp(S.Pin - ((f.leak || f.water) ? 0.004 : 0) * dt - (S.vent > 0 ? 0.004 : 0) * dt, 0, 1.5)
   const autoMu = !(S.mode !== 'AUTO' && S.man.pp3 !== null)
   if (autoMu) {
-    if (!S.pp3 && S.Pin < 0.15 && S.tank > 15 && powered0()) { S.pp3 = true; log('System pressure below 0.15 bar: make-up pump PP3 starts (§3.5)', 'fx') }
-    if (S.pp3 && S.Pin >= 0.7) { S.pp3 = false; S.muCycles++; S.vent = 0; log('System pressure back at 0.3 + 0.4 bar: make-up pump PP3 stops (§3.5)', 'ok') }
+    if (!S.pp3 && S.Pin < 0.15 && S.tank > 15 && powered0()) { S.pp3 = true; mk('muS', 'muE'); log('System pressure below 0.15 bar: make-up pump PP3 starts (§3.5)', 'fx') }
+    if (S.pp3 && S.Pin >= 0.7) { S.pp3 = false; mk('muE'); S.muCycles++; S.vent = 0; log('System pressure back at 0.3 + 0.4 bar: make-up pump PP3 stops (§3.5)', 'ok') }
   } else S.pp3 = S.man.pp3 && S.Pin < 1.0
   if (S.pp3 && S.tank <= 15) { S.pp3 = false; log('Make-up tank low liquid level: alarm, make-up pump PP3 stops (§3.5)', 'no') }
   if (!powered0()) S.pp3 = false
@@ -2107,10 +2187,10 @@ function step(dt) {
   if (!S.lowWater && S.Pin < 0.05 && S.tank <= 15 && S.U[0].st === 'RUN') S.lowWater = true
   // alarm timers
   const u0 = S.U[0], run0 = u0.st === 'RUN'
-  // L2 #11: the SoO gives no limit or delay (30 % of design and 30 s are defaults until TAB). A bypass opened by the
+  // L2 #11: the SoO gives no limit or delay (30 % of design and the delay are defaults until TAB). A bypass opened by the
   // dP / flow control at low demand is normal operation (3.3.2.1, 3.3.2.2), so it does not count as low flow
   S.tm.lowF = run0 && u0.b < 0.01 && u0.Fe < 0.3 * DES.F && S.dP > 20 ? S.tm.lowF + dt : 0
-  S.tm.pcap = run0 && u0.n >= 0.995 && S.dP < S.dpSP - 3 ? S.tm.pcap + dt : 0
+  S.tm.pcap = run0 && u0.n >= 0.995 && (S.ctrlMode === 'DP' ? S.dP < S.dpSP - 3 : S.Fsys < S.flowSP - FDB) ? S.tm.pcap + dt : 0
   S.tm.cap = run0 && u0.F >= Fmax0() - 0.1 && u0.Tsup > u0.spEff + 0.5 ? S.tm.cap + dt : 0
   S.tm.hiT = run0 && u0.Tsup > u0.spEff + 2 ? S.tm.hiT + dt : 0
   const dew = dewPoint(S.room.T, S.room.RH)
@@ -2119,12 +2199,12 @@ function step(dt) {
   alarm('pp', (f.pp1 || f.pp2) && !(f.pp1 && f.pp2), `Pump PP${f.pp1 ? 1 : 2} fault: standby pump running`, 'sys')
   alarm('epiv', f.epiv, 'Primary control valve failure: EPIV holds its position (hot standby: CDU keeps running)', 'L2')
   alarm('pf', f.pfilt, 'Primary filter Z103 clogging: primary flow limited', 'L2')
-  alarm('lowF', S.tm.lowF > 30, 'Secondary flow rate too low', 'L2')
+  alarm('lowF', S.tm.lowF > tv('lowF'), 'Secondary flow rate too low', 'L2')
   alarm('psen', f.psen, 'Pressure differential failure: pump holds its speed (§3.6.4)', 'L2')
   alarm('sf', f.sfilt, 'Secondary filter Z102 clogging', 'L3')
-  alarm('pcap', S.tm.pcap > 60, 'Insufficient capacity of the circulating pump', 'L3')
-  alarm('cap', S.tm.cap > 60, 'Primary insufficient cold capacity', 'L3')
-  alarm('hiT', S.tm.hiT > 30, `Secondary supply temperature high (> set point + 2 K)`, 'L3')
+  alarm('pcap', S.tm.pcap > tv('pcap'), 'Insufficient capacity of the circulating pump', 'L3')
+  alarm('cap', S.tm.cap > tv('cap'), 'Primary insufficient cold capacity', 'L3')
+  alarm('hiT', S.tm.hiT > tv('hiT'), `Secondary supply temperature high (> set point + 2 K)`, 'L3')
   alarm('ts', f.tsen1 || f.tsenAll, f.tsenAll ? 'Secondary temperature sensor failure, all three: EPIV holds the current flow (§3.6.1)' : 'Secondary temperature sensor failure: TT6 excluded from the average', 'L3')
   alarm('fs', f.fsen, 'Secondary flow sensor failure', 'sys')
   alarm('comm', f.comm, 'Group control disconnected: CDU-01 runs single-unit on its standalone dP set point (§3.6.4)', 'sys')
@@ -2176,7 +2256,7 @@ function unitLine(i) { const u = S.U[i]; return u.st === 'OFF' ? (u.lat ? `FAULT
 // ------------------------------------------------------------------ 8. visuals from the state, every frame
 let ang = [0, 0], priA = 0, secA = [0, 0], visTank = 100
 lab.onTick((sdt, lab, dt) => {
-  simulate(sdt)
+  if (!frozen()) simulate(sdt)
   const u0 = S.U[0]
   pumps.forEach((p, i) => { const on = pumpOf(i); if (on) ang[i] += sdt * u0.n * 2900 / 60 * Math.PI * 2 / 20; p.cp.rotation.x = ang[i]; p.lamp.material.color.setHex(S.fail[`pp${i + 1}`] ? 0xff3b1f : on ? 0x29d35a : 0x555555) })
   pp3Lamp.material.color.setHex(S.pp3 ? 0x29d35a : 0x555555)
@@ -2264,19 +2344,21 @@ ui.innerHTML = `
   <div class="chips" id="chips"></div>
 </div>
 <div id="left" class="hud panel">
-  <div class="tabs"><button data-t="seq" class="act">Sequence §3</button><button data-t="fail">Failures</button><button data-t="eq">Equipment</button></div>
+  <div class="tabs"><button data-t="seq" class="act">Sequence §3</button><button data-t="fail">Failures</button><button data-t="eq">Equipment</button><button data-t="tim">Timers</button></div>
   <div class="tabbody" id="tab-seq">
     <div class="seqctl"><button id="bPlay" class="grow act">▶ Play sequence</button><button id="bMode">Step by step</button></div>
     <div class="seqctl"><button id="bPrev">◀ Prev</button><button id="bNext" class="grow">Start ▶</button><button id="bRestart" title="restart">↺</button></div>
+    <div class="seqctl"><button id="qDP" class="grow act">dP control</button><button id="qFL" class="grow">Flow control</button></div>
     <div class="prog"><div id="prog"></div></div>
     <ol class="steps" id="steps"></ol>
-    <p class="note"><b>Play</b> runs the whole SoO on its own. <b>Step by step</b> stops after each step and waits for Next. Click any step to jump there; the plant state is the real result of the steps before it. The SoO gives no timers for these steps: pump and valve ramps are visual (1 Hz/s, 90 s valve stroke) and marked as not from the SoO.</p>
+    <p class="note"><b>Play</b> runs the whole SoO on its own. <b>Step by step</b> stops after each step and waits for Next. Click any step to jump there; the plant state is the real result of the steps before it. The dP / Flow buttons choose the sequence and restart it. The SoO gives no times for these steps: the pump ramp and the EPIV stroke are assumed. See the Timers tab.</p>
   </div>
   <div class="tabbody" id="tab-fail" style="display:none">
     <div class="seqctl"><button id="bSteady" class="grow">Start from steady run</button><button id="bClear">Clear all</button></div>
     <p class="note">Inject a failure while the group runs. The controller reacts as written in SoO §3.4 to §3.9 and the group alarm levels L1 / L2 / L3 (§3.6.1.1); the log says what happened and the computed effect.</p>
     <div class="fails" id="fails"></div>
   </div>
+  <div class="tabbody" id="tab-tim" style="display:none"></div>
   <div class="tabbody eqlist" id="tab-eq" style="display:none"><div id="eqs"></div><p class="note">Click equipment in the 3D view or here. In AUTO all components follow the logic (§3.2): a local command has no effect. On the HMI set SEMI-AUTO (the item you touch goes manual) or MANUAL (all items manual).</p></div>
 </div>
 <div id="right" class="hud panel">
@@ -2290,9 +2372,11 @@ ui.innerHTML = `
     <span>Coolant flow</span><span id="rFlow"></span>
   </div>
   <div class="bar"><div id="rQBar" style="background:#d2462a"></div></div>
+  <h4>Running timers</h4><div id="tmr"></div>
   <hr>
   <div class="grid">
     <span>Secondary dP / SP</span><span id="rDp"></span>
+    <span>Group flow / SP</span><span id="rGf"></span>
     <span>Pumps PP1 / PP2</span><span id="rPumps"></span>
     <span>Pump power</span><span id="rKw"></span>
     <span>Bypass MA2</span><span id="rByp"></span>
@@ -2307,24 +2391,24 @@ ui.innerHTML = `
   <div class="sl"><div class="row"><span>Facility water supply</span><b id="vTp"></b></div><input id="sTp" type="range" min="15" max="40" step="0.1"></div>
   <div class="sl"><div class="row"><span>Supply set point</span><b id="vSp"></b></div><input id="sSp" type="range" min="18" max="45" step="0.1"></div>
   <div class="sl"><div class="row"><span>dP set point · default, set at TAB</span><b id="vDp"></b></div><input id="sDp" type="range" min="80" max="300" step="5"></div>
+  <div class="sl"><div class="row"><span>Flow set point · assumed, set at TAB</span><b id="vFl"></b></div><input id="sFl" type="range" min="10" max="60" step="0.1"></div>
   <div class="sl"><div class="row"><span>Pump min frequency · default, set at TAB</span><b id="vHz"></b></div><input id="sHz" type="range" min="25" max="45" step="1"></div>
   <div class="sl"><div class="row"><span>Room T / RH (dew point)</span><b id="vRm"></b></div><input id="sRt" type="range" min="18" max="35" step="0.5"><input id="sRh" type="range" min="20" max="95" step="1"></div>
   <div class="seqctl" style="margin-top:6px"><button id="bDP" class="grow">dP control</button><button id="bFL" class="grow">Flow control</button><button id="bAC">Anti-cond.</button></div>
   <div class="seqctl" style="margin-top:6px"><button id="bStart" class="grow">BMS start</button><button id="bStop" class="grow">BMS stop</button><button id="bReset">Reset</button></div>
   <h4>Simulation clock <span class="mono" id="rClock" style="float:right;text-transform:none;letter-spacing:0;color:#161616"></span></h4>
   <div class="speed" id="speed"></div>
-  <h4>Timers</h4><div class="timers" id="timers"></div>
   <h4>Alarms</h4><div class="alarms" id="alarms"></div>
   <hr>
   <details class="how"><summary>How it is computed</summary>
-    <p>The four CDUs feed one secondary ring. Each pump follows H = n² H0 − k F², the racks are one resistance set by the IT load (rack valves), the common dP is solved so the flows balance. The plate heat exchanger is counterflow ε-NTU, calibrated to the design point (650 kW, facility 34.8 → 44.8 °C, coolant 47.8 → 37.8 °C, 15.7 l/s both sides, approach 3 K). Not from the SoO and set as defaults until TAB: dP set point 200 kPa (the external pump head), pump minimum 40 Hz, EPIV maximum 18 l/s, supply-high alarm at set point + 2 K, PID gains, pump and valve ramps. Simplified: one lumped secondary loop, ideal sensors unless failed, CDU-02 to CDU-04 share the same model without the detailed internals.</p>
+    <p>The four CDUs feed one secondary ring. Each pump follows H = n² H0 − k F², the racks are one resistance set by the IT load (rack valves), the common dP is solved so the flows balance. The plate heat exchanger is counterflow ε-NTU, calibrated to the design point (650 kW, facility 34.8 → 44.8 °C, coolant 47.8 → 37.8 °C, 15.7 l/s both sides, approach 3 K). Not from the SoO and set as defaults until TAB: dP set point 200 kPa (the external pump head), pump minimum 40 Hz, EPIV maximum 18 l/s, supply-high alarm at set point + 2 K, PID gains, pump and valve ramps, flow set point 47.1 l/s (three CDUs at the design flow) and flow deadband ± 0.5 l/s. Simplified: one lumped secondary loop, ideal sensors unless failed, CDU-02 to CDU-04 share the same model without the detailed internals.</p>
     <div class="eq" id="howEq"></div>
   </details>
 </div>
 <div id="tools" class="hud">
   <div class="grp panel"><span>View</span><button data-v="iso">Iso</button><button data-v="front">Front</button><button data-v="back">Rear</button><button data-v="left">Left</button><button data-v="right">Right</button><button data-v="top">Top</button><button data-v="dim">Dim</button><button data-v="tri">Tri</button><button id="bFit">Fit</button><button id="bGrp">Group</button><button id="bOrtho">Ortho</button><button id="bOrbit">Orbit</button><button id="bPan" title="Left drag pans while on. Right drag or Shift + drag pans at any time">Pan</button></div>
   <div class="grp panel"><span>Section</span><button data-c="off" class="act">Off</button><button data-c="A">A–A</button><button data-c="B">B–B</button><button data-c="Q">¼</button><button data-c="P">Plan</button><input id="sCut" type="range" min="-0.6" max="0.6" step="0.01" value="0" title="section plane offset (m)"></div>
-  <div class="grp panel"><span>Display</span><button id="bX">X-ray</button><button id="bL" class="act">Labels</button><button data-f="pri" class="act">Primary</button><button data-f="sec" class="act">Secondary</button><span>Explode</span><input id="sEx" type="range" min="0" max="1" step="0.01" value="0"></div>
+  <div class="grp panel"><span>Display</span><button id="bX">X-ray</button><button id="bL" class="act">Labels</button><button data-f="pri" class="act">Primary</button><button data-f="sec" class="act">Secondary</button><button id="bFC">Flowchart</button><span>Explode</span><input id="sEx" type="range" min="0" max="1" step="0.01" value="0"></div>
 </div>
 <div id="cap" class="hud panel"><span class="n" id="capN">01</span><div class="t" id="capT"></div></div>
 <div id="log" class="hud panel"></div>
@@ -2363,12 +2447,12 @@ $('#sEx').onchange = (e) => { const v = Number(e.target.value); goView({ dist: C
 function syncDisp() { $('#bX').classList.toggle('act', lab.target.xray > 0.5); $('#bL').classList.toggle('act', lab.target.labels > 0.5); $('#sEx').value = lab.target.explode }
 addEventListener('keydown', () => setTimeout(syncDisp, 0))
 
-const sLd = $('#sLd'), sTp = $('#sTp'), sSp = $('#sSp'), sDp = $('#sDp'), sHz = $('#sHz'), sRt = $('#sRt'), sRh = $('#sRh')
+const sLd = $('#sLd'), sTp = $('#sTp'), sSp = $('#sSp'), sDp = $('#sDp'), sHz = $('#sHz'), sFl = $('#sFl'), sRt = $('#sRt'), sRh = $('#sRh')
 sLd.oninput = () => { S.loadT = Number(sLd.value) }; sTp.oninput = () => { S.TpiT = Number(sTp.value) }; sSp.oninput = () => { S.sp = Number(sSp.value) }
-sDp.oninput = () => { S.dpSP = Number(sDp.value) }; sHz.oninput = () => { S.minHz = Number(sHz.value) }
+sDp.oninput = () => { S.dpSP = Number(sDp.value) }; sFl.oninput = () => { S.flowSP = Number(sFl.value) }; sHz.oninput = () => { S.minHz = Number(sHz.value) }
 sRt.oninput = () => { S.room.T = Number(sRt.value) }; sRh.oninput = () => { S.room.RH = Number(sRh.value) }
 $('#bDP').onclick = () => { S.ctrlMode = 'DP'; log('Secondary control target: differential pressure (default, §3.3.2.1)', 'ok') }
-$('#bFL').onclick = () => { if (S.fail.fsen) { log('Flow control refused: the flow sensor has failed, the CDU stays in dP control (§3.6.4)', 'no'); return } S.ctrlMode = 'FLOW'; S.flowSP = Math.max(10, S.Fsys); log(`Secondary control target: total flow ${fmt(S.flowSP, 1)} l/s (§3.3.2.2, §3.6.2)`, 'ok') }
+$('#bFL').onclick = () => { if (S.fail.fsen) { log('Flow control refused: the flow sensor has failed, the CDU stays in dP control (§3.6.4)', 'no'); return } S.ctrlMode = 'FLOW'; S.flowSP = Math.min(60, Math.max(10, Math.round(S.Fsys * 10) / 10)); syncInputs(); log(`Secondary control target: total flow ${fmt(S.flowSP, 1)} l/s (§3.3.2.2, §3.6.2)`, 'ok') }
 $('#bAC').onclick = () => { S.anti = !S.anti; log(`Anti-condensation ${S.anti ? 'enabled' : 'disabled'} (§3.4)`, S.anti ? 'ok' : 'no') }
 // BMS start / stop drive the SoO sequence itself, from the plant as it is now (armed failures stay)
 $('#bStart').onclick = () => {
@@ -2387,14 +2471,14 @@ $('#speed').onclick = (e) => { const b = e.target.closest('button'); if (b) { se
 function setSpeed(s) { SIM.speed = s; ui.querySelectorAll('[data-s]').forEach((b) => b.classList.toggle('act', Number(b.dataset.s) === s)) }
 function resetFaults() {
   for (const k in S.fail) S.fail[k] = false
-  S.pw.I = true; S.pw.II = true; S.fire = false; S.lowWater = false
+  S.pw.I = true; S.pw.II = true; if (S.pw.src === 'I') S.pw.x = 0; S.fire = false; S.lowWater = false
   if (S.dewDemo) { S.dewDemo = false; S.sp = 37.8; S.TpiT = 34.8; S.room = { T: 24, RH: 50 } }
   if (S.TpiT > 36) S.TpiT = 34.8
   if (S.tank < 30) { S.tank = 100; log('Make-up tank refilled with DI water', 'ok') }
   S.U.forEach((u) => { u.lat = '' })
   syncInputs(); renderFails(); log('Operator Reset on the HMI: failures cleared, L1 latches released. Units with a start command restart', 'ok')
 }
-ui.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => { ui.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('act', x === b)); for (const t of ['seq', 'fail', 'eq']) $(`#tab-${t}`).style.display = t === b.dataset.t ? '' : 'none' })
+ui.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => { ui.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('act', x === b)); for (const t of ['seq', 'fail', 'eq', 'tim']) $(`#tab-${t}`).style.display = t === b.dataset.t ? '' : 'none' })
 
 // ------------------------------------------------------------------ 12. failures, each with a reset guide
 const FAILS = [
@@ -2470,7 +2554,7 @@ function eqStatus(id) {
     case 'sensor': return S.fail[e.key] ? ['bad', 'FAULT'] : ['on', e.key === 'psen' ? `${fmt(S.dP)} kPa` : `${fmt(u0.Fe, 1)} l/s`]
     case 'tsup': return [S.fail.tsenAll ? 'bad' : S.fail.tsen1 ? 'warn' : 'on', S.fail.tsenAll ? 'ALL FAULT' : `${fmt(tMeas() ?? 0, 1)} °C`]
     case 'trh': return ['on', `${fmt(S.room.T, 1)} °C · ${fmt(S.room.RH)} %`]
-    case 'ebox': return [S.pw.src ? (S.pw.src === 'I' ? 'on' : 'warn') : 'bad', S.fail.pwr || !S.pw.src ? 'no power' : `Source ${S.pw.src}`]
+    case 'ebox': return [powered0() ? (S.pw.src === 'I' ? 'on' : 'warn') : 'bad', !powered0() ? 'no power' : `Source ${S.pw.src}`]
     case 'phe': return [u0.Q > 5 ? 'on' : '', `${fmt(u0.Q)} kW`]
     case 'unit': { const u = S.U[e.i]; return [u.lat ? 'bad' : u.st === 'RUN' ? 'on' : '', unitLine(e.i)] }
     default: return ['', id === 'exp' || id === 'ps11' ? `${fmt(S.Pin, 2)} bar` : id === 'tret' ? `${fmt(S.Tret, 1)} °C` : '—']
@@ -2593,7 +2677,7 @@ $('#cardBody').addEventListener('input', (ev) => {
 $('#cardBody').addEventListener('change', (ev) => { const a = ev.target.dataset.a; if (['hz', 'epiv', 'byp'].includes(a) && S.mode !== 'AUTO') { const w = a === 'hz' ? `pump frequency ${fmt(S.man.hz, 1)} Hz` : a === 'epiv' ? `EPIV opening ${fmt(S.man.epiv)} %` : `bypass opening ${fmt(S.man.byp)} %`; cardFx = `<div class="fx">HMI ${S.mode === 'SEMI' ? 'semi-auto' : 'manual'}: <b>${w}</b>. The computed effect is reported after 2 simulated minutes.</div>`; log(`HMI ${S.mode === 'SEMI' ? 'semi-auto' : 'manual'}: ${w}`, 'ok'); effectCheck(w); renderCard() } })
 
 function stName(i = 0) { const u = S.U[i]; if (i === 0 && S.fail.ctrl) return 'controller failed · holding'; if (i === 0 && !powered0()) return 'no power'; return { OFF: u.lat ? 'FAULT · shut down' : 'off', START: 'starting', RUN: `running · ${S.ctrlMode === 'DP' ? 'dP' : 'flow'} control${u.anti ? ' · anti-condensation' : ''}` }[u.st] }
-function syncInputs() { sLd.value = S.loadT; sTp.value = S.TpiT; sSp.value = S.sp; sDp.value = S.dpSP; sHz.value = S.minHz; sRt.value = S.room.T; sRh.value = S.room.RH }
+function syncInputs() { sLd.value = S.loadT; sTp.value = S.TpiT; sSp.value = S.sp; sDp.value = S.dpSP; sFl.value = S.flowSP; sHz.value = S.minHz; sRt.value = S.room.T; sRh.value = S.room.RH }
 let hudT = 0, eqT = 0
 function hud(dt) {
   fxTick()
@@ -2606,28 +2690,17 @@ function hud(dt) {
   set('rSp', `${fmt(u.spEff, 1)} °C ± 0.5${u.anti ? ' · dew pt' : ''}`); set('rRet', `${fmt(S.Tret, 1)} °C`)
   set('rQ', `${fmt(u.Q)} kW · group ${fmt(S.U.reduce((s, q) => s + q.Q, 0))}`); $('#rQBar').style.width = `${clamp(u.Q / 700) * 100}%`
   set('rFlow', S.fail.fsen ? 'FAULT' : `${fmt(u.Fe, 1)} l/s · ${fmt(u.Fe * 60)} l/min`)
-  set('rDp', S.fail.psen ? `FAULT · SP ${S.dpSP}` : `${fmt(S.dP)} / ${S.ctrlMode === 'DP' ? S.dpSP + ' kPa' : fmt(S.flowSP, 1) + ' l/s'}`)
+  set('rDp', S.fail.psen ? 'FAULT' : S.ctrlMode === 'DP' ? `${fmt(S.dP)} / ${S.dpSP} kPa` : `${fmt(S.dP)} kPa`); set('rGf', S.ctrlMode === 'FLOW' ? `${fmt(S.Fsys, 1)} / ${fmt(S.flowSP, 1)} l/s` : `${fmt(S.Fsys, 1)} l/s`)
   set('rPumps', `${pumpStatus(0)} / ${pumpStatus(1)}`); set('rKw', `${fmt(u.kw, 2)} kW`)
   set('rByp', `${fmt(u.b * 100)} % · ${fmt(u.Fb, 1)} l/s`); set('rEpiv', `${fmt(u.F * 60)} l/min · ${fmt(u.F / DES.Fmax * 100)} %`)
   set('rPri', `${fmt(S.Tpi, 1)} / ${fmt(u.Tpo, 1)} °C`); set('rPin', `${fmt(S.Pin, 2)} bar · tank ${fmt(S.tank)} %`)
   set('rDew', `${fmt(dewPoint(S.room.T, S.room.RH) + 2, 1)} °C · ${S.anti ? 'on' : 'off'}`)
   const gH = S.U.map((q, i) => `<span style="display:inline-block;width:52px">CDU-0${i + 1}</span><b style="font-weight:500;color:${q.lat ? '#a8341b' : q.st === 'RUN' ? '#236b3a' : '#86847e'}">${q.lat ? 'FAULT' : q.st === 'OFF' ? 'off' : q.st === 'START' ? 'start' : 'run'}</b> · ${fmt(q.n * 50, 1)} Hz · ${fmt(q.Fe, 1)} l/s · ${fmt(q.Q)} kW`).join('<br>')
   if (hud.g !== gH) { $('#grp').innerHTML = gH; hud.g = gH }
-  set('vLd', `${fmt(S.load)} kW`); set('vTp', `${fmt(S.Tpi, 1)} °C`); set('vSp', `${fmt(S.sp, 1)} °C`); set('vDp', `${S.dpSP} kPa`); set('vHz', `${S.minHz} Hz`); set('vRm', `${fmt(S.room.T, 1)} °C · ${S.room.RH} %`)
+  set('vLd', `${fmt(S.load)} kW`); set('vTp', `${fmt(S.Tpi, 1)} °C`); set('vSp', `${fmt(S.sp, 1)} °C`); set('vDp', `${S.dpSP} kPa`); set('vFl', `${fmt(S.flowSP, 1)} l/s`); sDp.parentNode.style.opacity = S.ctrlMode === 'DP' ? 1 : 0.45; sFl.parentNode.style.opacity = S.ctrlMode === 'FLOW' ? 1 : 0.45; fcHud(); set('vHz', `${S.minHz} Hz`); set('vRm', `${fmt(S.room.T, 1)} °C · ${S.room.RH} %`)
   $('#bDP').classList.toggle('act', S.ctrlMode === 'DP'); $('#bFL').classList.toggle('act', S.ctrlMode === 'FLOW'); $('#bAC').classList.toggle('act', S.anti)
-  set('rClock', `${hms(S.t)}  ·  ${SIM.speed}×`)
-  const T = []
-  if (u.st === 'START') T.push(`PP${u.duty + 1} ramp ${fmt(u.n * 50, 1)} → ${fmt(u.tn * 50, 1)} Hz (1 Hz/s, visual)`)
-  if (u.st === 'RUN') T.push(`Running ${hms(u.runT)}`)
-  if (Math.abs(u.b - u.tb) > 0.005) T.push(`MA2 stroke ${fmt(u.b * 100)} → ${fmt(u.tb * 100)} % (90 s, visual)`)
-  if (Math.abs(u.F - (u.st === 'OFF' ? 0 : u.Fc)) > 0.05 && !S.fail.epiv) T.push(`EPIV ${fmt(u.F * 60)} → ${fmt((u.st === 'OFF' ? 0 : u.Fc) * 60)} l/min`)
-  if (S.pp3) T.push(`Make-up ${fmt(S.Pin, 2)} → 0.70 bar`)
-  if (S.tm.cap > 0) T.push(`EPIV at max, above SP ${fmt(S.tm.cap)} / 60 s → L3`)
-  if (S.tm.pcap > 0) T.push(`Pump at 50 Hz, dP low ${fmt(S.tm.pcap)} / 60 s → L3`)
-  if (S.tm.hiT > 0) T.push(`Supply > SP + 2 K ${fmt(S.tm.hiT)} / 30 s → L3`)
-  if (S.tm.lowF > 0) T.push(`Low secondary flow ${fmt(S.tm.lowF)} / 30 s → L2`)
-  const tH = T.join('<br>') || '<span style="color:#bebcb6">none</span>'
-  if (hud.tm !== tH) { $('#timers').innerHTML = tH; hud.tm = tH }
+  set('rClock', `${hms(S.t)}  ·  ${frozen() ? 'held' : `${SIM.speed}×`}`)
+  tmHud()
   const al = Object.values(S.alarms)
   const alH = al.length ? al.map((a) => `<div class="alarm ${a.sev}">${a.lvl === 'L1' || a.lvl === 'L2' || a.lvl === 'L3' ? `<b>${a.lvl}</b> ` : ''}${a.text}</div>`).join('') : '<span style="color:#bebcb6;font-size:11.5px">No active alarms</span>'
   if (hud.al !== alH) { $('#alarms').innerHTML = alH; hud.al = alH }
@@ -2674,10 +2747,42 @@ drawCube()
 $('#cube').addEventListener('click', (e) => { const r = e.target.getBoundingClientRect(), p = new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); const rc = new THREE.Raycaster(); rc.setFromCamera(p, cubeC); const h = rc.intersectObject(cube)[0]; if (!h) return; const v = cubeFaces[h.face.materialIndex][1]; if (v) goView({ ...VIEWS[v], dist: CAM.fit, target: FOC }) })
 $('#cubeHome').onclick = () => goView(HOME)
 
+// ------------------------------------------------------------------ 14b. SoO flowchart "Secondary Loop" (§3.3.2), lit by the solver
+const FC = { on: false, both: false, els: null, k: '' }
+function fcBranch(id, ox, head, v) {
+  const cx = ox + 88, t = (x, y, L, a) => L.map((q, i) => `<text x="${x}" y="${y + (i - (L.length - 1) / 2) * 13 + 4}"${a ? ` data-l="${a}${i < 2 ? 1 : 2}"` : ''}>${q}</text>`).join('')
+  const dia = (n, y, L) => `<g data-n="${id}${n}"><path d="M${cx - 76} ${y}L${cx} ${y - 36}L${cx + 76} ${y}L${cx} ${y + 36}Z"/>${t(cx, y, L)}</g>`
+  const box = (n, x, y, w, h, L, a) => `<g data-n="${id}${n}"><rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="5"/>${t(x, y, L, a)}</g>`
+  const ar = (n, d, lab, lx, ly) => `<g data-n="${id}${n}" class="ar"><path d="${d}" marker-end="url(#fcA)"/>${lab ? `<text x="${lx}" y="${ly}">${lab}</text>` : ''}</g>`
+  return ar('h0', `M240 28V40H${cx}V50`) + box('h', cx, 63, 128, 24, [head]) + ar('h1', `M${cx} 75V87`)
+    + dia('d1', 125, [`${v} &gt;`, 'set + deadband', 'demand falls']) + ar('y1', `M${cx + 76} 125H${cx + 90}`, 'YES', cx + 78, 116) + box('a1', cx + 121, 125, 60, 66, ['Pump Hz', 'reduces', 'at limit:', 'bypass +'], 'a') + ar('n1', `M${cx} 161V173`, 'NO', cx - 14, 171)
+    + dia('d2', 211, [`${v} &lt;`, 'set − deadband', 'demand rises']) + ar('y2', `M${cx + 76} 211H${cx + 90}`, 'YES', cx + 78, 202) + box('a2', cx + 121, 211, 60, 66, ['Bypass', 'closes', 'when shut:', 'Pump Hz +'], 'b') + ar('n2', `M${cx} 247V259`, 'NO', cx - 14, 257)
+    + dia('d3', 297, [`${v} within`, 'set ± deadband', 'unchanged']) + ar('y3', `M${cx} 333V347`, 'YES', cx - 16, 344) + box('a3', cx, 363, 156, 30, ['Pump and bypass hold']) + ar('lp', `M${cx - 76} 297H${ox + 5}V125H${cx - 78}`, 'NO', ox + 16, 172)
+}
+{ const el = document.createElement('div'); el.id = 'fcp'; el.className = 'hud panel'; el.innerHTML = `<button class="x" id="fcX" aria-label="Close flowchart">×</button><b>Secondary Loop flowchart</b> <span class="rf">SoO §3.3.2</span><button id="fcB">Show both</button><svg viewBox="0 0 480 382"><defs><marker id="fcA" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="context-stroke" stroke="none"/></marker></defs><g data-n="auto"><rect x="196" y="4" width="88" height="24" rx="5"/><text x="240" y="20">Auto mode</text></g>${fcBranch('P', 0, 'dP control', 'dP')}${fcBranch('F', 240, 'Flow control', 'Flow')}</svg><div id="fcL"></div>`
+  const st = document.createElement('style'); st.textContent = `#fcp{left:350px;top:142px;width:262px;padding:10px 12px;display:none;font-size:13px}#fcp.show{display:block}#fcp.both{width:470px}#fcp>button#fcB{display:block;margin-top:5px;padding:3px 8px;font-size:11px}#fcp>b{font-weight:500}#fcp .rf{font-size:11px;color:var(--ui-mute)}#fcp .x{position:absolute;right:8px;top:5px;border:none;background:none;font-size:18px;color:var(--ui-mute);padding:2px 6px}#fcp svg{display:block;width:100%;margin-top:4px}#fcp:not(.both) svg{height:300px}#fcp rect,#fcp path{fill:#fff;stroke:#b9b6ae;stroke-width:1}#fcp text{font:11px Inter,sans-serif;fill:#6d6b66;text-anchor:middle}#fcp .ar path{fill:none}#fcp .ar text{font-size:9px}#fcp [data-n].on rect,#fcp [data-n].on>path{stroke:#24539f;stroke-width:1.8}#fcp [data-n].on:not(.ar) rect,#fcp [data-n].on:not(.ar)>path{fill:#e8effa}#fcp [data-n].on text{fill:#17386f}#fcp text.hot{font-weight:700}#fcL{font:500 11.5px 'JetBrains Mono',monospace;color:#24539f;margin-top:4px}`
+  document.head.appendChild(st); document.body.appendChild(el); FC.els = [...el.querySelectorAll('[data-n]')] }
+function showFC(v) { FC.on = v; $('#fcp').classList.toggle('show', v); $('#bFC').classList.toggle('act', v); FC.k = '' }
+$('#bFC').onclick = () => showFC(!FC.on); $('#fcX').onclick = () => showFC(false); $('#fcB').onclick = () => { FC.both = !FC.both; $('#fcp').classList.toggle('both', FC.both); $('#fcB').textContent = FC.both ? 'Show active only' : 'Show both'; FC.k = '' }
+function fcHud() {
+  if (!FC.on) return
+  const run = S.U.some((u) => u.st === 'RUN') && S.mode !== 'MAN', F = S.ctrlMode === 'FLOW', id = F ? 'F' : 'P', m = F ? S.Fsys : S.dP, sp = F ? S.flowSP : S.dpSP, db = F ? FDB : 3, e = m - sp
+  const on = ['auto', `${id}h0`, `${id}h`]; let hot = ''
+  if (run) {
+    on.push(`${id}h1`, `${id}d1`)
+    if (e > db) { on.push(`${id}y1`, `${id}a1`); hot = S.G.n > nMin() + 1e-3 ? 'a1' : 'a2' }
+    else { on.push(`${id}n1`, `${id}d2`); if (e < -db) { on.push(`${id}y2`, `${id}a2`); hot = S.G.b > 1e-3 ? 'b1' : 'b2' } else on.push(`${id}n2`, `${id}d3`, `${id}y3`, `${id}a3`) }
+  }
+  const k = on.join() + hot; if (k !== FC.k) { FC.k = k; $('#fcp svg').setAttribute('viewBox', FC.both ? '0 0 480 382' : `${F ? 240 : 0} 46 240 336`); FC.els.forEach((g) => { g.classList.toggle('on', on.includes(g.dataset.n)); g.querySelectorAll('[data-l]').forEach((t) => t.classList.toggle('hot', g.dataset.n[0] === id && t.dataset.l === hot)) }) }
+  const L = run ? `${F ? 'Flow' : 'dP'} ${fmt(m, F ? 1 : 0)} · set ${fmt(sp, F ? 1 : 0)} ± ${db} ${F ? 'l/s' : 'kPa'} · pump ${fmt(S.G.n * 50, 1)} Hz · bypass ${fmt(S.G.b * 100)} %` : 'Group is not running in auto mode'
+  if ($('#fcL').textContent !== L) $('#fcL').textContent = L
+}
+
 // ------------------------------------------------------------------ 15. the Sequence of Operation: play or step
 const allRun = () => S.U.every((u) => u.st === 'RUN')
 const dpOk = () => Math.abs(S.dP - S.dpSP) < 3
-const STEPS = [
+const flowOk = () => Math.abs(S.Fsys - S.flowSP) <= FDB + 0.05
+const STEPS_DP = [
   { n: '01', ref: '§3.1 · §3.7 · §3.6.1', t: 'Off, Monitoring mode, ready.', s: 'Four CDUs in a 3+1 group, hot standby (all run). Monitoring mode: a unit starts only with both the local and the BMS start. Valves at the lower limit, pumps stopped.', speed: 1, hold: 4,
     enter() { S = freshState(); LOG.length = 0; log('SoO: CDU group off, Monitoring mode, valves at the lower limit', 'ok') }, until: () => true,
     view: HOME, set: { xray: 0, labels: 1, cut: 'off', explode: 0 } },
@@ -2686,7 +2791,7 @@ const STEPS = [
     view: { az: -38, el: 12, dist: 0.5, target: [0.0, 0.42, 0.2] }, set: { xray: 1, labels: 1, cut: 'off', explode: 0 } },
   { n: '03', ref: '§3.3.2.1 · §3.6.2 dP control', t: 'Pump speed holds the secondary dP.', s: 'Default control target: supply minus return pressure. The group host takes the highest demand and sends it to every pump; inside ±3 kPa nothing moves. Set point 200 kPa is a default until TAB.', speed: 2, hold: 3,
     enter() {}, until: () => dpOk() && S.U[0].runT > 20,
-    view: { az: -150, el: 14, dist: 0.62, target: [0.12, 0.6, -0.2] }, set: { xray: 1, labels: 1, cut: 'off', explode: 0 } },
+    view: { az: -150, el: 14, dist: 0.7, target: [0.32, 0.6, -0.3] }, set: { xray: 1, labels: 1, cut: 'off', explode: 0, fc: 1 } },
   { n: '04', ref: '§3.3.1 Supply temperature', t: 'The EPIV holds the supply at 37.8 °C.', s: 'PID on the coolant supply (average of TT6 to TT8) sets the primary EPIV flow; inside ±0.5 K the opening stays. Minimum 282.3 l/min. The heat leaves through the PHE into the facility water.', speed: 5, hold: 3,
     enter() {}, until: () => Math.abs(S.U[0].Tsup - 37.8) < 0.5 && S.U[0].runT > 120,
     view: { az: -28, el: 8, dist: 0.95, target: [0.2, 2.2, -0.2] }, set: { xray: 1, labels: 1, cut: 'off', explode: 0 } },
@@ -2695,10 +2800,10 @@ const STEPS = [
     view: { az: -55, el: 10, dist: 0.62, target: [-0.3, 0.9, -0.3] }, set: { xray: 1, labels: 1, cut: 'off', explode: 0 } },
   { n: '06', ref: '§3.3.2.1 Low demand', t: 'Low load: pumps at minimum, the bypass opens.', s: 'The racks close their valves, the dP rises above the set point: the pumps slow down to the minimum frequency (40 Hz default), then the bypass MA2 opens to hold the dP.', speed: 5, hold: 3,
     enter() { S.loadT = 500; log('IT load falls to 500 kW: rack valves close', 'fx') }, until: () => S.U[0].b > 0.05 && dpOk(),
-    view: { az: -160, el: 16, dist: 0.6, target: [0.15, 0.75, -0.4] }, set: { xray: 1, labels: 1, cut: 'off', explode: 0 } },
+    view: { az: -160, el: 16, dist: 0.7, target: [0.35, 0.75, -0.47] }, set: { xray: 1, labels: 1, cut: 'off', explode: 0, fc: 1 } },
   { n: '07', ref: '§3.3.2.1 Demand returns', t: 'Load returns: the bypass closes before the pumps speed up.', s: 'The dP falls below the set point: the bypass closes first; only when it is fully closed do the pumps increase frequency.', speed: 5, hold: 3,
     enter() { S.loadT = 1800; log('IT load rises to 1,800 kW: rack valves open', 'fx') }, until: () => S.U[0].b < 0.002 && S.U[0].n > nMin() + 0.02 && dpOk(),
-    view: { az: -160, el: 16, dist: 0.6, target: [0.15, 0.75, -0.4] }, set: { xray: 1, labels: 1, cut: 'off', explode: 0 } },
+    view: { az: -160, el: 16, dist: 0.7, target: [0.35, 0.75, -0.47] }, set: { xray: 1, labels: 1, cut: 'off', explode: 0, fc: 1 } },
   { n: '08', ref: '§3.6.1.3 Hot standby, L1', t: 'CDU-02 Level 1 fault: the others speed up.', s: 'CDU-02 has an inverter malfunction (group L1): it shuts down at once. CDU-01, 03 and 04 increase pump speed to keep the rated dP and flow, and share its heat.', speed: 3, hold: 4,
     enter() { S.fail.cdu2 = true; log('CDU-02 inverter malfunction', 'bad') }, until: () => S.U[1].st === 'OFF' && S.U[1].n < 0.05 && dpOk(),
     view: HOME, set: { xray: 0, labels: 1, cut: 'off', explode: 0 } },
@@ -2709,13 +2814,54 @@ const STEPS = [
     enter() { S.bms = false; log('BMS stop command to the group', 'ok') }, until: () => S.U.every((u) => u.st === 'OFF' && u.n < 0.02 && u.F < 0.05),
     view: HOME, set: { xray: 0, labels: 1, cut: 'off', explode: 0 } },
 ]
+// flow control as the control target; the same plant, logic of the right branch of the Secondary Loop flowchart
+const STEPS_FL = [
+  { n: '01', ref: '§3.3.2 · §3.7', t: 'Off, flow control selected.', s: 'The secondary flow rate is the control target instead of the default dP. Set point 47.1 l/s for the group: three CDUs at the design flow. This value is assumed until TAB.', speed: 1, hold: 4,
+    enter() { S = freshState(); S.ctrlMode = 'FLOW'; S.load = S.loadT = 1950; LOG.length = 0; log('SoO: CDU group off, flow control selected, IT load 1,950 kW', 'ok') }, until: () => true,
+    view: HOME, set: { xray: 0, labels: 1, cut: 'off', explode: 0, fc: 0 } },
+  { n: '02', ref: '§3.1.1 Power on', t: 'BMS start: the duty pumps start.', s: 'Each CDU starts PP1 and ramps to the minimum frequency. The ramp rate is assumed.', speed: 2, hold: 2,
+    enter() { S.bms = true; log('BMS start command to the group', 'ok') }, until: () => allRun(),
+    view: { az: -38, el: 12, dist: 0.5, target: [0.0, 0.42, 0.2] }, set: { xray: 1, labels: 1, cut: 'off', explode: 0, fc: 0 } },
+  { n: '03', ref: '§3.3.2.2 · §3.6.2 Flow control', t: 'Flow below the set point: the pumps speed up.', s: 'The host adds the flow of all CDUs, compares it with the total set point and shares the demand. The bypass is closed, so the pump frequency rises until the flow is inside the deadband.', speed: 2, hold: 4,
+    enter() {  }, until: () => flowOk() && S.U[0].runT > 20,
+    view: { az: -150, el: 14, dist: 0.7, target: [0.32, 0.6, -0.3] }, set: { xray: 1, labels: 1, cut: 'off', explode: 0, fc: 1 } },
+  { n: '04', ref: '§3.3.1 Supply temperature', t: 'The EPIV holds the supply at 37.8 °C.', s: 'The primary side does not depend on the flow or dP choice: the supply temperature sets the EPIV flow, minimum 282.3 l/min.', speed: 5, hold: 3,
+    enter() {  }, until: () => Math.abs(S.U[0].Tsup - 37.8) < 0.5 && S.U[0].runT > 120,
+    view: { az: -28, el: 8, dist: 0.95, target: [0.2, 2.2, -0.2] }, set: { xray: 1, labels: 1, cut: 'off', explode: 0, fc: 0 } },
+  { n: '05', ref: '§3.3.2.2 Flow above set point', t: 'Set point down: pumps to minimum, then the bypass opens.', s: 'The operator lowers the flow set point to 40 l/s. The flow is above set point + deadband: the pumps slow down to the lower limit, then the bypass MA2 opens.', speed: 3, hold: 4,
+    enter() { S.flowSP = 40; log('Flow set point lowered to 40 l/s', 'fx') }, until: () => S.U[0].b > 0.05 && flowOk(),
+    view: { az: -160, el: 16, dist: 0.7, target: [0.35, 0.75, -0.47] }, set: { xray: 1, labels: 1, cut: 'off', explode: 0, fc: 1 } },
+  { n: '06', ref: '§3.3.2.2 Flow below set point', t: 'Set point up: the bypass closes before the pumps speed up.', s: 'The set point goes back to 47.1 l/s. The flow is below set point − deadband: the bypass closes first; only when it is fully closed does the pump frequency rise.', speed: 3, hold: 4,
+    enter() { S.flowSP = 47.1; log('Flow set point raised to 47.1 l/s', 'fx') }, until: () => S.U[0].b < 0.002 && S.U[0].n > nMin() + 0.02 && flowOk(),
+    view: { az: -160, el: 16, dist: 0.7, target: [0.35, 0.75, -0.47] }, set: { xray: 1, labels: 1, cut: 'off', explode: 0, fc: 1 } },
+  { n: '07', ref: '§3.6.1.3 Hot standby, L1', t: 'CDU-02 Level 1 fault: three CDUs hold the total flow.', s: 'CDU-02 shuts down at once. The host shares the same total flow over CDU-01, 03 and 04, so each pump runs faster.', speed: 3, hold: 4,
+    enter() { S.fail.cdu2 = true; log('CDU-02 inverter malfunction', 'bad') }, until: () => S.U[1].st === 'OFF' && S.U[1].n < 0.05 && flowOk(),
+    view: HOME, set: { xray: 0, labels: 1, cut: 'off', explode: 0, fc: 0 } },
+  { n: '08', ref: '§3.6.1.3 Back to four', t: 'CDU-02 repaired and reset: four share again.', s: 'After the repair the operator resets CDU-02. It restarts and the pumps slow down for the same total flow.', speed: 3, hold: 4,
+    enter() { S.fail.cdu2 = false; S.U[1].lat = ''; log('CDU-02 repaired, operator reset', 'ok') }, until: () => S.U[1].st === 'RUN' && S.U[1].n > nMin() && flowOk() && S.U[0].stT > 0,
+    view: HOME, set: { xray: 0, labels: 1, cut: 'off', explode: 0, fc: 0 } },
+  { n: '09', ref: '§3.3.2.2 Load change', t: 'Rack valves close: the pumps speed up to keep the flow.', s: 'The IT load falls to 1,750 kW and the racks close their valves. In flow control the pumps speed up against the higher resistance and the dP rises. In dP control they would slow down.', speed: 3, hold: 4,
+    enter() { S.loadT = 1750; log('IT load falls to 1,750 kW: rack valves close', 'fx') }, until: () => Math.abs(S.qIT - 1750) < 8 && flowOk(),
+    view: { az: -150, el: 14, dist: 0.7, target: [0.32, 0.6, -0.3] }, set: { xray: 1, labels: 1, cut: 'off', explode: 0, fc: 1 } },
+  { n: '10', ref: '§3.6.4 Flow sensor failure', t: 'The flow sensor fails: change to dP control.', s: 'Without a flow signal the CDU changes to dP control by itself and holds 200 kPa.', speed: 3, hold: 4,
+    enter() { S.fail.fsen = true; log('Secondary flow sensor LL2 failure', 'bad') }, until: () => S.ctrlMode === 'DP' && dpOk(),
+    view: { az: -150, el: 14, dist: 0.7, target: [0.32, 0.6, -0.3] }, set: { xray: 1, labels: 1, cut: 'off', explode: 0, fc: 1 } },
+  { n: '11', ref: '§3.3.2 Flow control again', t: 'Sensor replaced: the operator selects flow control again.', s: 'The SoO does not describe an automatic return, so the operator selects flow control on the HMI.', speed: 3, hold: 4,
+    enter() { S.fail.fsen = false; S.ctrlMode = 'FLOW'; S.flowSP = 47.1; log('Flow sensor replaced, flow control selected, 47.1 l/s', 'ok') }, until: () => flowOk(),
+    view: { az: -150, el: 14, dist: 0.7, target: [0.32, 0.6, -0.3] }, set: { xray: 1, labels: 1, cut: 'off', explode: 0, fc: 1 } },
+  { n: '12', ref: '§3.1.2 · §3.7 Power off', t: 'BMS stop: the CDUs power off, valves to the lower limit.', s: 'The pumps ramp down, the EPIV and the bypass close to their lower limit.', speed: 3, hold: 3,
+    enter() { S.bms = false; log('BMS stop command to the group', 'ok') }, until: () => S.U.every((u) => u.st === 'OFF' && u.n < 0.02 && u.F < 0.05),
+    view: HOME, set: { xray: 0, labels: 1, cut: 'off', explode: 0, fc: 0 } },
+]
+let STEPS = STEPS_DP
 const SEQ = { i: -1, playing: false, stepMode: false, phase: 'idle', hold: 0, snaps: [], userSpeed: false }
-$('#steps').innerHTML = STEPS.map((s, i) => `<li data-i="${i}"><span class="n">${s.n}</span><div><b>${s.t}</b><small>${s.ref}</small></div></li>`).join('')
+const listSteps = () => { $('#steps').innerHTML = STEPS.map((s, i) => `<li data-i="${i}"><span class="n">${s.n}</span><div><b>${s.t}</b><small>${s.ref}</small></div></li>`).join('') }
+listSteps()
 $('#steps').onclick = (e) => { const li = e.target.closest('li'); if (li) { if (!SEQ.playing) SEQ.stepMode = true; jumpTo(Number(li.dataset.i)) } }
-function applyStepLook(st) { goView(st.view, 1.4); const s = st.set; lab.target.xray = s.xray; lab.target.labels = s.labels; lab.target.explode = s.explode; setCut(s.cut); syncDisp() }
+function applyStepLook(st) { goView(st.view, 1.4); const s = st.set; lab.target.xray = s.xray; lab.target.labels = s.labels; lab.target.explode = s.explode; setCut(s.cut); syncDisp(); showFC(!!s.fc) }
 function enterStep(i) {
   pendingFx.length = 0; select(null)
-  SEQ.i = i; SEQ.phase = 'run'; SEQ.hold = 0; SEQ.rt = 0
+  SEQ.i = i; SEQ.phase = 'run'; SEQ.hold = 0; SEQ.rt = 0; SEQ.thaw = false
   const st = STEPS[i]
   SEQ.snaps[i] = snapshot()
   st.enter()
@@ -2736,7 +2882,7 @@ function renderSteps() {
 }
 // why the running sequence cannot go on (CDU-01 shut down, start blocked); '' when it can
 function seqHalt() {
-  if (SEQ.i < 1 || SEQ.i > 8 || SEQ.rt < 3) return ''
+  if (SEQ.i < 1 || SEQ.i > STEPS.length - 2 || SEQ.rt < 3) return ''
   const u = S.U[0]
   if (S.fire) return 'fire alarm: all CDUs shut down'
   if (u.lat) return `CDU-01 group L1 shutdown: ${u.lat}`
@@ -2779,10 +2925,11 @@ $('#bPlay').onclick = () => { if (SEQ.playing) SEQ.playing = false; else { SEQ.p
 $('#bMode').onclick = () => { SEQ.stepMode = !SEQ.stepMode; if (SEQ.stepMode) { SEQ.playing = false; if (SEQ.i < 0) enterStep(0) } renderSteps() }
 $('#bNext').onclick = () => { if (SEQ.phase === 'halt') return; if (!SEQ.playing) SEQ.stepMode = true; if (SEQ.i < 0) enterStep(0); else if (SEQ.phase !== 'done') next(); renderSteps() }
 $('#bPrev').onclick = () => { if (SEQ.i >= 0) jumpTo(Math.max(0, SEQ.i - 1)) }
+for (const [id, L] of [['#qDP', STEPS_DP], ['#qFL', STEPS_FL]]) $(id).onclick = () => { if (STEPS === L) return; const go = SEQ.i >= 0, pl = SEQ.playing, sm = SEQ.stepMode; stopSeq(); STEPS = L; listSteps(); $('#qDP').classList.toggle('act', L === STEPS_DP); $('#qFL').classList.toggle('act', L === STEPS_FL); showFC(false); if (go) { SEQ.playing = pl; SEQ.stepMode = sm || !pl; enterStep(0) } renderSteps() }
 $('#bRestart').onclick = () => { SEQ.snaps = []; SEQ.i = -1; jumpTo(0) }
 
 // ------------------------------------------------------------------ go
-setSpeed(1); syncInputs(); renderFails(); updateEqList(); renderSteps(); drawHMI()
+tmInit(); setSpeed(1); syncInputs(); renderFails(); updateEqList(); renderSteps(); drawHMI()
 lab.target.labels = 1; syncDisp()
 log('Model ready. Press Play sequence, or click any equipment to inspect it.', 'ok')
 lab.start()
