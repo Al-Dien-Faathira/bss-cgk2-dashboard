@@ -27,7 +27,7 @@ const GROUPS = { schedule: ['Cx schedule', 'schedule'], admin: ['Admin', 'admin'
 const PROGRESS = ['summary', 'schedule/overview', 'schedule/timeline', 'daily', 'overall', 'vendors', 'scurve', 'equipment', 'issues'];
 // Equipment simulations are standalone pages in equipment-simulation/; they open in a new tab.
 const SIMULATIONS = [
-  ['mech', 'Mechanical', 'mech', [['CDU 650 kW', 'equipment-simulation/mechanical/CDU-650kW-SoO.html'], ['Hybrid Cooling Tower', 'equipment-simulation/mechanical/HCT-HXV3-SoO.html']]],
+  ['mech', 'Mechanical', 'mech', [['CDU 650 kW', 'equipment-simulation/mechanical/CDU-650kW-SoO.html'], ['Hybrid Cooling Tower', 'equipment-simulation/mechanical/HCT-HXV3-SoO.html'], ['Fan Wall Unit', 'equipment-simulation/mechanical/FWU-460kW-SoO.html']]],
   ['elec', 'Electrical', 'elec', [['Generator CAT 3512B', 'equipment-simulation/electrical/GENSET-3512B-SoO.html']]],
   ['fire', 'Fire', 'fire', [['Pre-Action Valve', 'equipment-simulation/fire/PreAction-SoO.html']]]
 ];
