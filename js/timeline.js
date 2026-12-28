@@ -46,7 +46,7 @@ export function timeline(el, params) {
   const dots = n => { const s = steps(n); return html`<span class="dots" data-tip="${s ? s.map((x, i) => LEVELS[i] + ': ' + (x === null ? 'No line in the schedule' : statusText(x))).join(' · ') : statusText(n.status)}">${s ? s.map((x, i) => dot(x, i === n.level, i + 1)) : dot(n.status)}</span>`; };
 
   el.innerHTML = html`<div class="toolbar gantt-tools">
-      <div class="level-chips" role="group" aria-label="Cx level">${LEVELS.map((l, i) => html`<button data-level="${i}" aria-pressed="false" data-tip="${m.levels[i].name}: ${statusText(top[i])}">${dot(top[i])}${l}</button>`)}</div>
+      <div class="level-chips" role="group" aria-label="Cx level">${LEVELS.map((l, i) => html`<button class="lv${i + 1}" data-level="${i}" aria-pressed="false" data-tip="${m.levels[i].name}: ${statusText(top[i])}">${dot(top[i])}${l}</button>`)}</div>
       <button class="btn" data-pick="system" aria-expanded="false">System${icon('down')}</button><button class="btn" data-pick="status" aria-expanded="false">Status${icon('down')}</button>
       <div class="seg" role="group" aria-label="Time window">${Object.keys(WINDOWS).map(w => html`<button data-win="${w}" data-tip="${w === 'all' ? 'The whole schedule, from the first start to the last finish' : `Next ${plural(+w, 'month')} from the data date`}">${WIN_NAMES[w]}</button>`)}</div>
       <button class="btn" data-cols></button>
