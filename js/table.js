@@ -1,5 +1,5 @@
 // One table for every menu: column filters, search, sort, groups, paging, column chooser.
-import { app, html, $, $$, on, icon, popover, debounce, num, day, pct, setPref, emptyState, play } from './core.js';
+import { app, html, $, $$, on, icon, popover, reanchor, debounce, num, day, pct, setPref, emptyState, play } from './core.js';
 
 const memory = {}; // filters survive moving between menus, not signing out
 export const forgetTables = () => Object.keys(memory).forEach(k => delete memory[k]);
@@ -19,7 +19,6 @@ const isRange = c => c.type === 'num' || c.type === 'date' || c.type === 'pct';
  * w: width in em. It keeps every column in its place, whatever the rows of a page contain.
  * o.groups: [row => value]   o.group: (rows, value, depth) => { columnKey: html }
  * o.groupClass: rows => class name of a group row
- * o.headerFilters: show the discipline and vendor filter next to the search box
  * o.search: row => text      o.filters: { columnKey: [values] } applied when opened from another menu
  */
 export function table(host, o) {
@@ -30,7 +29,7 @@ export function table(host, o) {
 
   host.innerHTML = html`<div class="toolbar">
       <label class="searchbox">${icon('search')}<input type="search" placeholder="${o.placeholder || 'Search this table'}" aria-label="Search this table" value="${st.q}"></label>
-      ${o.headerFilters ? html`<span data-filters></span>` : ''}${o.tools}<span class="grow"></span>
+      ${o.tools}<span class="grow"></span>
       ${o.groups ? html`<button class="btn" data-all="1" data-tip="Open every group">Expand all</button><button class="btn" data-all="0" data-tip="Close every group">Collapse all</button>` : ''}
       <button class="btn icon" data-cols aria-label="Show or hide columns" data-tip="Show or hide columns" aria-expanded="false">${icon('columns')}</button>
       ${o.source ? sourceButton(o.source) : ''}</div>
@@ -80,7 +79,7 @@ export function table(host, o) {
     page = Math.min(page, pages - 1);
     $('colgroup', host).innerHTML = html`${cols.map(c => html`<col style="width:${c.w}em">`)}`;
     $('thead', host).innerHTML = html`<tr>${cols.map(c => html`<th scope="col" class="${isRange(c) ? 'n' : ''}" aria-sort="${st.sort?.k === c.k ? (st.sort.dir > 0 ? 'ascending' : 'descending') : 'none'}"><div>
-      <button class="th" data-sort="${c.k}" data-tip="Sort by ${c.label}">${c.label}${st.sort?.k === c.k ? html`<i>${st.sort.dir > 0 ? '▲' : '▼'}</i>` : ''}</button>
+      <button class="th" data-sort="${c.k}" data-tip="Sort by ${c.label}">${c.label}${st.sort?.k === c.k ? icon('down', st.sort.dir > 0 ? 'up' : '') : ''}</button>
       ${c.filter === false ? '' : html`<button class="th-f ${st.f[c.k] ? 'on' : ''}" data-filter="${c.k}" aria-label="Filter ${c.label}" data-tip="Filter ${c.label}" aria-expanded="false">${icon('filter')}</button>`}</div></th>`)}</tr>`;
     const body = $('tbody', host);
     if (!count) {
@@ -97,12 +96,13 @@ export function table(host, o) {
         return html`<tr class="${o.rowClass?.(l.row) || ''}">${cols.map((c, i) => html`<td data-label="${c.label}" class="${isRange(c) ? 'n' : ''}" style="${i || !l.depth ? '' : '--d:' + l.depth}">${c.cell ? c.cell(l.row) : show(c, c.get(l.row))}</td>`)}</tr>`;
       })}`;
     }
-    $('.chips', host).innerHTML = html`${Object.keys(st.f).map(k => {
+    reanchor(old => old.dataset.filter && $(`thead [data-filter="${old.dataset.filter}"]`, host));
+    $('.chips', host).innerHTML = html`<span class="soft">Showing ${num(count)} of ${num(total)} ${o.unit || 'rows'}</span>${Object.keys(st.f).map(k => {
       const f = st.f[k], c = col(k), v = f.set ? [...f.set].map(x => show(c, x) || 'Blank') : [];
       const label = f.set ? v.slice(0, 2).join(', ') + (v.length > 2 ? ' +' + (v.length - 2) : '') : [f.min !== null ? 'from ' + show(c, f.min) : '', f.max !== null ? 'to ' + show(c, f.max) : ''].join(' ').trim();
       return html`<button class="chip" data-drop="${k}" data-tip="Remove this filter">${c.label}: ${label}${icon('close')}</button>`;
     })}${Object.keys(st.f).length || st.q ? html`<button class="btn link" data-reset>Reset all</button>` : ''}`;
-    $('.pager', host).innerHTML = html`<span>Showing ${num(count)} of ${num(total)} ${o.unit || 'rows'}</span><span class="grow"></span>
+    $('.pager', host).innerHTML = html`<span class="grow"></span>
       <label>Rows <select data-size aria-label="Rows per page">${[25, 50, 100].map(n => html`<option ${n === size ? html`selected` : ''}>${n}</option>`)}</select></label>
       <button class="btn icon" data-page="-1" ${page ? '' : html`disabled`} aria-label="Previous page" data-tip="Previous page">${icon('left')}</button><span>Page ${page + 1} of ${pages}</span>
       <button class="btn icon" data-page="1" ${page < pages - 1 ? '' : html`disabled`} aria-label="Next page" data-tip="Next page">${icon('right')}</button>`;

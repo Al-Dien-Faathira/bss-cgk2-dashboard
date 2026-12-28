@@ -20,8 +20,9 @@ export function buildModel(snap) {
   const disciplines = [...new Set(eq.map(e => e.disc))].sort((a, b) => order(a) - order(b));
 
   const stack = [];
+  // CxL4 and CxL5 are system tests: their lines are never linked to equipment.
   const nodes = snap.schedule.map((r, i) => {
-    const n = { i, depth: r[0], name: r[1], start: r[2], finish: r[3], dur: r[4], pred: r[5], level: r[6], leaf: r[7] > -2, eq: r[7] >= 0 ? eq[r[7]] : null, how: r[8], alias: r[9] || '', end: i };
+    const n = { i, depth: r[0], name: r[1], start: r[2], finish: r[3], dur: r[4], pred: r[5], level: r[6], leaf: r[7] > -2, eq: r[7] >= 0 && r[6] < 3 ? eq[r[7]] : null, how: r[8], alias: r[6] < 3 && r[9] || '', end: i };
     stack.length = n.depth;
     n.up = stack[n.depth - 1] || null;
     stack[n.depth] = n;
@@ -33,7 +34,6 @@ export function buildModel(snap) {
   });
   for (const n of nodes) {
     if (!n.leaf) continue;
-    if (n.eq && n.level === 3) n.eq.lv[3] = { start: n.start, finish: n.finish, now: null, rate: 0, plan: planned(n.start, n.finish, date) };
     if (n.alias) n.eq.alias = n.alias;
     n.status = nodeStatus(n, date);
     if (n.eq) n.eq.steps[n.level] = n.status;

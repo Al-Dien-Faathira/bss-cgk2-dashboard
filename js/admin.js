@@ -42,22 +42,24 @@ export const warm = () => Promise.allSettled(Object.values(READS).flatMap(list =
 /* ---------- Data ---------- */
 const HOW = { exact: 'Same ID', renamed: 'Renamed', review: 'Matched by room order', manual: 'Set by developer', removed: 'Not in the register', activity: 'Activity, not equipment' };
 
+let lastRun = null; // result of the last publish in this visit
+
 export const dataPage = page('data', (el, [box, draft, snaps], again) => {
   const sync = draft?.sample?.sync || app.model?.snap.sync, kind = { progress: 'Work summary', activity: 'Activity plan', schedule: 'Schedule' };
   const errors = draft ? draft.issues.filter(i => i.level === 'error').length : 0;
   el.innerHTML = html`<section class="card"><div class="section-head"><h2>Inbox</h2><span class="soft">Last sync ${stamp(box.lastSync)}${box.nextSync ? ', next ' + stamp(box.nextSync) : ''}</span><span class="grow"></span><a class="btn" href="${box.inboxUrl}" target="_blank" rel="noopener noreferrer">${icon('file')}Open Inbox folder</a><button class="btn primary" data-sync>Sync now</button></div>
-      <label class="drop" data-drop tabindex="0">${icon('upload')}<b>Drop the Daily Cx Work Summary or the Daily Cx Activity Plan here, or choose a file</b><span>.xlsx, up to 15 MB. Work Summary: progress after the end of the day. Activity Plan: today’s Daily activity (“Daily Plan” sheet). A new Cx Schedule can be uploaded here too.</span><input type="file" accept=".xlsx" data-file hidden></label>
-      ${box.files.length ? html`<div class="table-wrap"><table><thead><tr><th>File</th><th>Type</th><th>Uploaded</th><th>Status</th><th>Reason</th></tr></thead><tbody>${box.files.map(f => html`<tr><th scope="row">${f.name}</th><td>${kind[f.type] || 'Unrecognized'}</td><td>${stamp(f.uploaded)}</td><td>${f.status}</td><td>${f.reason}</td></tr>`)}</tbody></table></div>` : html`<p class="soft">The Inbox is empty. Upload a new Daily Cx Work Summary, Daily Cx Activity Plan or Cx Schedule workbook, then sync.</p>`}</section>
-    ${draft ? html`<section class="card"><div class="section-head"><h2>${errors ? 'This data can’t be published' : 'Review before publishing'}</h2><span class="soft">Synced ${stamp(draft.created)}</span></div>
+      <label class="drop" data-drop tabindex="0">${icon('upload')}<b>Drop one or more workbooks here, or choose files</b><span>Daily Cx Work Summary, Daily Cx Activity Plan and Cx Schedule. .xlsx, up to 15 MB each. They are read together and published at once.</span><input type="file" accept=".xlsx" multiple data-file hidden></label>
+      ${lastRun ? html`<div class="run"><h3>Published ${stamp(lastRun.at)}</h3><div class="two"><div><h4>Changes</h4>${lastRun.changes.length ? html`<ul class="plain">${lastRun.changes.map(c => html`<li>${c}</li>`)}</ul>` : html`<p class="soft">No changes from the previous data.</p>`}</div>
+        <div><h4>${plural(lastRun.warnings.length, 'warning')}</h4>${lastRun.warnings.length ? html`<ul class="plain issues">${lastRun.warnings.map(w => html`<li class="warning">${w}</li>`)}</ul>` : html`<p class="soft">No problems found.</p>`}</div></div><p class="note">Wrong data? Use “Roll back to this” in Snapshot history.</p></div>` : ''}
+      ${box.files.length ? html`<div class="table-wrap"><table><thead><tr><th>File</th><th>Type</th><th>Uploaded</th><th>Status</th><th>Reason</th></tr></thead><tbody>${box.files.map(f => html`<tr><th scope="row">${f.name}</th><td>${kind[f.type] || 'Unrecognized'}</td><td>${stamp(f.uploaded)}</td><td>${f.status}</td><td>${f.reason}</td></tr>`)}</tbody></table></div>` : html`<p class="soft">The Inbox is empty. Files move to the Current folder after they are published.</p>`}</section>
+    ${draft ? html`<section class="card"><div class="section-head"><h2>${errors ? 'This data can’t be published' : 'Not published yet'}</h2><span class="soft">Synced ${stamp(draft.created)}</span></div>
       ${dl([['Data date', draft.dataDate ? day(draft.dataDate) : 'Not found'], ...draft.sources.map(s => [kind[s.type], s.name + (s.fresh ? ' (new)' : ' (unchanged)')])])}
       <div class="two"><div><h3>Changes from the published data</h3>${draft.changes.length ? html`<ul class="plain">${draft.changes.map(c => html`<li>${c}</li>`)}</ul>` : html`<p class="soft">No changes.</p>`}</div>
       <div><h3>Validation: ${plural(errors, 'error')}, ${plural(draft.issues.length - errors, 'warning')}</h3>${draft.issues.length ? html`<ul class="plain issues">${draft.issues.map(i => html`<li class="${i.level}"><b>${i.level === 'error' ? 'Error' : 'Warning'}</b> ${i.sheet}${i.row ? ', row ' + i.row : ''}${i.sheet ? ': ' : ''}${i.message}</li>`)}</ul>` : html`<p class="soft">No problems found.</p>`}</div></div>
-      ${draft.sample ? html`<h3>Sample of the new data</h3><div class="table-wrap"><table><thead><tr><th>Cx level</th><th class="n">Equipment</th><th class="n">Completed</th><th class="n">In progress</th><th class="n">Planned</th><th class="n">Actual</th></tr></thead><tbody>${draft.sample.levels.slice(0, 3).map(l => html`<tr><th scope="row">${l.key}</th><td class="n">${num(l.total)}</td><td class="n">${num(l.done)}</td><td class="n">${num(l.active)}</td><td class="n">${pct(l.plan)}</td><td class="n">${pct(l.actual)}</td></tr>`)}</tbody></table></div>
-        <p class="note">${plural(draft.sample.counts.equipment, 'equipment', 'equipment')}, ${plural(draft.sample.counts.daily, 'daily activity row')}, ${plural(draft.sample.counts.schedule, 'schedule line')}.</p>` : ''}
-      ${errors ? html`<p class="note">Fix the errors in the workbook, upload it again and sync. The dashboard keeps showing the published data.</p>` : html`<p class="actions"><label class="check"><input type="checkbox" data-reviewed>I have reviewed this data</label><button class="btn primary" data-publish disabled>Publish</button></p>`}</section>` : ''}
+      ${errors ? html`<p class="note">Fix the errors in the workbook and upload it again. The dashboard keeps showing the published data.</p>` : html`<p class="actions"><button class="btn primary" data-publish>Publish</button></p>`}</section>` : ''}
     <section class="card"><div class="section-head"><h2>Snapshot history</h2><span class="grow"></span><button class="btn" data-del disabled>Delete selected</button><button class="btn" data-delall>Delete all except current</button></div>
       ${snaps.length ? html`<div class="table-wrap"><table><thead><tr><th></th><th>Data date</th><th>Status</th><th>Published</th><th>By</th><th class="n">Size</th><th>Changes</th><th></th></tr></thead><tbody>${snaps.map(s => html`<tr><td>${s.live || s.status === 'deleted' ? '' : html`<input type="checkbox" data-pick="${s.id}" aria-label="Select ${s.id}">`}</td><td>${day(s.dataDate)}</td><td>${s.live ? html`<b>Current</b>` : s.status.replace('_', ' ').replace(/^./, c => c.toUpperCase())}</td><td>${stamp(s.publishedAt)}</td><td>${s.publishedBy}</td><td class="n">${size(s.size)}</td><td class="wrap">${s.changes}</td><td>${!s.live && (s.status === 'published' || s.status === 'rolled_back') ? html`<button class="btn" data-roll="${s.id}" data-date="${day(s.dataDate)}">Roll back to this</button>` : ''}</td></tr>`)}</tbody></table></div>` : emptyState('No snapshots yet', 'A snapshot is stored every time new data is synced.')}</section>
-    <section class="card"><div class="section-head"><h2>Equipment ID match</h2>${info('The Cx Schedule and the Equipment Register do not always use the same ID. This list shows how each schedule ID was matched.')}<span class="grow"></span><button class="btn" data-rebuild data-tip="Read both workbooks again with your corrections">Apply corrections</button></div><div id="ids"></div></section>`;
+    <section class="card"><div class="section-head"><h2>Equipment ID match</h2>${info('The Cx Schedule and the Equipment Register do not always use the same ID. This list shows how each schedule ID was matched.')}<span class="grow"></span><button class="btn" data-rebuild data-tip="Read the workbooks again with your corrections and publish">Apply corrections</button></div><div id="ids"></div></section>`;
 
   cardRows(el);
   if (sync) table($('#ids', el), {
@@ -65,34 +67,44 @@ export const dataPage = page('data', (el, [box, draft, snaps], again) => {
     columns: [{ k: 's', label: 'ID in Cx Schedule', w: 17, get: r => r.s }, { k: 'r', label: 'ID in Equipment Register', w: 17, get: r => r.r || '' }, { k: 'how', label: 'Match', w: 11, get: r => r.how }, { k: 'why', label: 'Reason', w: 17, get: r => r.why || '' }, { k: 'x', label: 'Correction', w: 7.6, get: () => '', filter: false, cell: r => html`<button class="btn row-btn" data-map="${r.s}" data-now="${r.r || ''}">Change</button>` }]
   });
 
-  const refreshSync = (b, rebuild) => run(b, async () => {
+  /** Syncs every Inbox file in one go. An older back-end only prepares the data, so it is published from here. */
+  const syncAll = async rebuild => {
     const r = await send('sync', { rebuild });
-    if (!r.found) toast('No new files in the Inbox'); else toast(r.errors ? plural(r.errors, 'error') + ' found' : 'Ready for review', r.errors ? 'error' : 'success');
-    await again();
-  });
-  on(el, 'click', '[data-sync]', (e, b) => refreshSync(b, false));
+    if (r.found && !r.errors && !r.published) await send('publish', { id: r.id, reviewed: true });
+    if (!r.found || r.errors) {
+      toast(r.found ? plural(r.errors, 'error') + ' found, nothing was published' : 'No new files in the Inbox', r.found ? 'error' : undefined);
+      return again();
+    }
+    lastRun = { at: Date.now(), changes: r.changes || [], warnings: r.warnings || [] };
+    toast('Data published');
+    await app.open();
+  };
+  on(el, 'click', '[data-sync]', (e, b) => run(b, () => syncAll(false)));
   const zone = $('[data-drop]', el), MB = 1048576;
-  const upload = async file => {
-    if (!file || zone.classList.contains('busy')) return;
-    if (!/\.xlsx$/i.test(file.name)) return toast('Choose an .xlsx workbook', 'error');
-    if (file.size > 15 * MB) return toast('The file must be smaller than 15 MB', 'error');
-    const note = $('b', zone), text = note.textContent;
-    zone.classList.add('busy'); note.textContent = `Uploading ${file.name}…`;
-    try {
-      const data = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => bad(new Error('The file could not be read')); r.readAsDataURL(file); });
-      const r = await send('uploadFile', { name: file.name, data });
-      toast(r.errors ? plural(r.errors, 'error') + ' found. See the review below.' : 'Uploaded. Review the data, then publish.', r.errors ? 'error' : 'success');
-      await again();
-    } catch (err) { toast(err.message, 'error'); }
+  const read = file => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => bad(new Error('The file could not be read')); r.readAsDataURL(file); });
+  const fileDay = f => +(f.name.match(/20\d{6}/)?.[0] || 0);
+  const upload = async list => {
+    if (!list.length || zone.classList.contains('busy')) return;
+    const bad = list.find(f => !/\.xlsx$/i.test(f.name) || f.size > 15 * MB);
+    if (bad) return toast(bad.name + (/\.xlsx$/i.test(bad.name) ? ' is larger than 15 MB' : ' is not an .xlsx workbook'), 'error');
+    // Oldest first: of two files of the same type, the last one sent is kept.
+    const files = [...list].sort((a, b) => fileDay(a) - fileDay(b)), note = $('b', zone), text = note.textContent;
+    let sent = 0;
+    zone.classList.add('busy');
+    for (const [i, file] of files.entries()) {
+      note.textContent = `Uploading ${files.length > 1 ? `${i + 1} of ${files.length}: ` : ''}${file.name}…`;
+      try { await send('uploadFile', { name: file.name, data: await read(file), hold: true }); sent++; } catch (err) { toast(file.name + ': ' + err.message, 'error'); }
+    }
+    note.textContent = 'Reading and publishing…';
+    try { if (sent) await syncAll(false); } catch (err) { toast(err.message, 'error'); }
     if (zone.isConnected) { zone.classList.remove('busy'); note.textContent = text; }
   };
   zone.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('[data-file]', zone).click(); } });
-  $('[data-file]', zone).addEventListener('change', e => { upload(e.target.files[0]); e.target.value = ''; });
+  $('[data-file]', zone).addEventListener('change', e => { upload([...e.target.files]); e.target.value = ''; });
   ['dragenter', 'dragover'].forEach(t => zone.addEventListener(t, e => { e.preventDefault(); zone.classList.add('over'); }));
   ['dragleave', 'drop'].forEach(t => zone.addEventListener(t, e => { e.preventDefault(); zone.classList.remove('over'); }));
-  zone.addEventListener('drop', e => upload(e.dataTransfer.files[0]));
-  on(el, 'click', '[data-rebuild]', (e, b) => refreshSync(b, true));
-  on(el, 'change', '[data-reviewed]', (e, c) => { $('[data-publish]', el).disabled = !c.checked; });
+  zone.addEventListener('drop', e => upload([...e.dataTransfer.files]));
+  on(el, 'click', '[data-rebuild]', (e, b) => run(b, () => syncAll(true)));
   on(el, 'click', '[data-publish]', async (e, b) => {
     if (!await confirmBox('Publish this data?', `Everyone will see data as of ${day(draft.dataDate)}.`, 'Publish')) return;
     run(b, async () => { await send('publish', { id: draft.id, reviewed: true }); toast('Data published'); await app.open(); });

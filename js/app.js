@@ -27,9 +27,9 @@ const GROUPS = { schedule: ['Cx schedule', 'schedule'], admin: ['Admin', 'admin'
 const PROGRESS = ['summary', 'schedule/overview', 'schedule/timeline', 'daily', 'overall', 'vendors', 'scurve', 'equipment', 'issues'];
 // Equipment simulations are standalone pages in equipment-simulation/; they open in a new tab.
 const SIMULATIONS = [
-  ['mech', 'Mechanical', 'mech', [['CDU 650 kW', 'equipment-simulation/mechanical/CDU-650kW-SoO.html'], ['Hybrid Cooling Tower', 'equipment-simulation/mechanical/HCT-HXV3-SoO.html'], ['Fan Wall Unit', 'equipment-simulation/mechanical/FWU-460kW-SoO.html']]],
-  ['elec', 'Electrical', 'elec', [['Generator CAT 3512B', 'equipment-simulation/electrical/GENSET-3512B-SoO.html']]],
-  ['fire', 'Fire', 'fire', [['Pre-Action Valve', 'equipment-simulation/fire/PreAction-SoO.html']]]
+  ['mech', 'Mechanical', 'mech', [['Cooling Distribution Unit', 'equipment-simulation/mechanical/CDU-650kW-SoO.html'], ['Hybrid Cooling Tower', 'equipment-simulation/mechanical/HCT-HXV3-SoO.html'], ['Fan Wall Unit', 'equipment-simulation/mechanical/FWU-460kW-SoO.html']]],
+  ['elec', 'Electrical', 'elec', [['Generator', 'equipment-simulation/electrical/GENSET-3512B-SoO.html']]],
+  ['fire', 'Fire', 'fire', [['Pre Action System', 'equipment-simulation/fire/PreAction-SoO.html']]]
 ];
 const allowed = key => Object.hasOwn(PAGES, key) && (!key.startsWith('admin/') || app.user.role === 'developer');
 const logos = () => html`<span class="logos"><img class="de" src="assets/logo-de.png" alt="Digital Edge"><img class="on-light" src="assets/logo-cta.png" alt="Commtech Asia"><img class="on-dark" src="assets/logo-cta-white.png" alt="Commtech Asia"></span>`;
@@ -191,7 +191,7 @@ app.drawLinks = async () => {
 
 const brand = () => html`<div class="brand"><img class="app-logo" src="assets/icon.svg" alt=""><span class="app-text"><b>GAIA1 CGK2</b>Data Center Project</span>${logos()}</div>`;
 function shell() {
-  $('#app').innerHTML = html`<div class="shell ${app.prefs.collapsed ? 'collapsed' : ''}">
+  $('#app').innerHTML = html`<div class="shell ${app.prefs.collapsed ? 'collapsed' : ''}"><button class="skip" id="skip">Skip to content</button>
     <header class="top"><button class="btn icon" id="collapse" aria-label="Collapse or expand the menu" data-tip="Collapse or expand the menu">${icon('menu')}</button>${brand()}
       <div class="search"><label class="searchbox">${icon('search')}<input type="search" id="search" placeholder="Search equipment, vendor or activity" aria-label="Search the dashboard" autocomplete="off"><kbd>/</kbd></label><div class="results" hidden></div></div>
       <div class="place"><span>${icon('pin')}${app.settings.location}</span><span id="clock"></span></div>
@@ -203,6 +203,7 @@ function shell() {
       <footer><p class="made"><span>Developed by</span><b>Dhiyaa Al Dien Faathira</b><span>Commtech Asia</span></p><span>${CONFIDENTIAL}</span></footer></div>
     <nav class="bottom" aria-label="Quick menu">${[['summary', 'Summary'], ['schedule/overview', 'Schedule'], ['daily', 'Daily'], ['equipment', 'Equipment']].map(([k, t]) => html`<a href="#/${k}" data-page="${k}">${icon(PAGES[k][1])}<span>${t}</span></a>`)}<button id="more">${icon('menu')}<span>More</span></button></nav></div>`;
   headerToggles();
+  $('#skip').onclick = () => { $('#page').focus({ preventScroll: true }); scrollTo(0, 0); };
   $('#collapse').onclick = () => setPref('collapsed', !app.prefs.collapsed);
   $('#more').onclick = () => $('.shell').classList.toggle('nav-open');
   $('#theme').onclick = () => { setPref('theme', document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); headerToggles(); };
@@ -240,7 +241,7 @@ function tick() {
   clockTimer = setTimeout(tick, 60000 - Date.now() % 60000 + 50);
 }
 
-/** Data date, and the discipline / vendor filter that applies to every menu. Each page shows the filter in its own place. */
+/** Data date, and the discipline / vendor filter that applies to every menu. The filter sits in the page header. */
 const filters = document.createElement('div');
 filters.className = 'filters';
 function context() {
@@ -282,8 +283,8 @@ function banners() {
   const out = [], m = app.model;
   if (app.settings.announcement) out.push(['', app.settings.announcement]);
   if (m && !app.meta.live) out.push(['warn', `You are viewing data from ${day(m.date)}, not the latest data.`, 1]);
-  else if (fresh) out.push(['', 'New data has been published.', 1]);
-  else if (m) { const age = today() - m.date; if (age > 1) out.push([age > 3 ? 'bad' : 'warn', `This data is ${plural(age, 'day')} old.`]); }
+  else if (fresh) out.push(['', 'New data has been published', 1]);
+  else if (m) { const age = today() - m.date; if (age > 1) out.push([age > 3 ? 'bad' : 'warn', `This data is ${plural(age, 'day')} old`]); }
   $('.banners').innerHTML = html`${out.map(([c, t, b]) => html`<p class="banner ${c}"><span>${t}</span>${b ? html`<button class="btn" data-latest>Show latest data</button>` : ''}</p>`)}`;
   $$('[data-latest]').forEach(b => { b.onclick = () => { fresh = false; load(); }; });
 }
@@ -310,7 +311,7 @@ function render(keep) {
     for (let g = $(`.menu a[data-page="${key}"]`)?.closest('.nav-group'); g; g = g.parentElement.closest('.nav-group')) { g.classList.add('open'); $('button', g).setAttribute('aria-expanded', 'true'); }
     if (needsData && !app.model) {
       const dev = app.user.role === 'developer';
-      el.innerHTML = html`<section class="card">${emptyState('No data has been published yet', dev ? 'Upload the workbooks to the Inbox, then sync, review and publish them.' : 'The dashboard fills in after the first data set is published.', dev ? html`<a class="btn primary" href="#/admin/data">Open Admin, Data</a>` : '')}</section>`;
+      el.innerHTML = html`<section class="card">${emptyState('No data has been published yet', dev ? 'Upload the workbooks in Admin, Data. They are published at once.' : 'The dashboard fills in after the first data set is published.', dev ? html`<a class="btn primary" href="#/admin/data">Open Admin, Data</a>` : '')}</section>`;
       return;
     }
     const failed = err => {
@@ -323,7 +324,8 @@ function render(keep) {
     try { Promise.resolve(page(el, p)).catch(failed); } catch (err) { failed(err); }
     // The workbook has S-curves per discipline, not per vendor.
     main.classList.toggle('no-vendor', key === 'scurve');
-    if (needsData) ($('[data-filters]', el) || $('.page-head', main)).append(filters);
+    // Same place on every menu: these filters change the whole page, not one table.
+    if (needsData) $('.page-head', main).append(filters);
   };
   if (shownKey === key) { const y = scrollY; draw(); if (keep === true) scrollTo(0, y); } else {
     clearLayers();

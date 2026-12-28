@@ -98,7 +98,7 @@ export const plural = (n, word, many) => num(n) + ' ' + (n === 1 ? word : many |
 const P = {
   summary: 'M3 16V9m5 7V4m5 12v-5m4 5V7', schedule: 'M3 5h9M6 10h8M9 15h8', overview: 'M3 4h6v5H3zM11 4h6v5h-6zM3 12h14v4H3z', timeline: 'M4 3v14M7 6h6M9 10h7M7 14h4',
   daily: 'M4 4h12v13H4zM4 8h12M7 2v4M13 2v4M7 12l2 2 4-4', status: 'M4 5h1M4 10h1M4 15h1M8 5h8M8 10h8M8 15h8', vendor: 'M3 17V8l5-3v12M8 17V3l9 4v10M2 17h16M12 10h1M12 13h1',
-  scurve: 'M3 17c8 0 5-13 14-13', equipment: 'M10 3l6 3.5v7L10 17l-6-3.5v-7zM4 6.5l6 3.5 6-3.5M10 10v7', issue: 'M10 3l8 14H2zM10 8v4M10 14.6v.2',
+  scurve: 'M3 17c8 0 5-13 14-13', equipment: 'M4 3h12v14H4zM4 10h12M7 6.5h3M7 13.5h3M13 6.5h.1M13 13.5h.1', issue: 'M10 3l8 14H2zM10 8v4M10 14.6v.2',
   links: 'M8 12l4-4M9 6l2-2a3.5 3.5 0 015 5l-2 2M11 14l-2 2a3.5 3.5 0 01-5-5l2-2', settings: 'M3 6h8M15 6h2M3 14h2M9 14h8M13 4v4M7 12v4',
   admin: 'M10 2l7 3v5c0 4-3 6.5-7 8-4-1.5-7-4-7-8V5zM7.5 10l2 2 3.5-4', search: 'M9 3a6 6 0 100 12A6 6 0 009 3zM13.5 13.5L18 18', menu: 'M3 5h14M3 10h14M3 15h14',
   sun: 'M10 6.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7zM10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.4 1.4M14.6 14.6L16 16M4 16l1.4-1.4M14.6 5.4L16 4', moon: 'M16.5 12A7 7 0 018 3.500a7 7 0 108.500 8.500z',
@@ -106,19 +106,23 @@ const P = {
   out: 'M8 3H4v14h4M9 10h8M14 7l3 3-3 3', down: 'M5 8l5 5 5-5', right: 'M8 5l5 5-5 5', left: 'M12 5l-5 5 5 5', close: 'M5 5l10 10M15 5L5 15', filter: 'M3 4h14l-5.5 6.5V16l-3 1v-6.5z',
   columns: 'M3 4h14v12H3zM8 4v12M12.5 4v12', file: 'M5 2h7l4 4v12H5zM12 2v4h4', upload: 'M10 13V3M6 7l4-4 4 4M4 13v4h12v-4', send: 'M3 10l14-7-5 14-2.5-5.5zM9.5 11.5L17 3', info: 'M10 2.5a7.5 7.5 0 100 15 7.5 7.5 0 000-15zM10 9v5M10 6.3v.2', check: 'M4 10.5l4 4 8-9',
   refresh: 'M16 6a7 7 0 10.8 6M16.5 2.5v4h-4', plus: 'M10 4v12M4 10h12', more: 'M5 10h.1M10 10h.1M15 10h.1', clock: 'M10 2.5a7.5 7.5 0 100 15 7.5 7.5 0 000-15zM10 6v4l3 2',
-  pin: 'M10 18s-6-5.5-6-10a6 6 0 0112 0c0 4.5-6 10-6 10zM10 6a2 2 0 100 4 2 2 0 000-4z', target: 'M10 3v14M3 10h4M13 10h4M10 7a3 3 0 100 6 3 3 0 000-6z',
+  pin: 'M10 18s-6-5.5-6-10a6 6 0 0112 0c0 4.5-6 10-6 10zM10 6a2 2 0 100 4 2 2 0 000-4z', target: 'M10 5a5 5 0 100 10 5 5 0 000-10zM10 2v5M10 13v5M2 10h5M13 10h5',
   progress: 'M3 5h5l2 2h7v9H3zM7 13l2-2 2 1.5L14 9', building: 'M10 2.5l7 3.5v8l-7 3.5-7-3.5v-8zM3 6l7 3.5L17 6M10 9.5v8', minus: 'M4 10h12',
   sim: 'M3 4h14v10H3zM7 17h6M10 14v3M8.5 6.5v5l4-2.5z', mech: 'M10 7a3 3 0 100 6 3 3 0 000-6zM10 2v3M10 15v3M2 10h3M15 10h3M4.3 4.3l2.1 2.1M13.6 13.6l2.1 2.1M4.3 15.7l2.1-2.1M13.6 6.4l2.1-2.1',
   elec: 'M11 2L4 11h5l-1 7 7-9h-5z', fire: 'M10 18a5 5 0 005-5c0-3-2-4.5-3-7-1 1.5-1.5 2.5-1.5 2.5S9.5 5 7 2.5C7 6 5 8.5 5 13a5 5 0 005 5zM10 18a2 2 0 002-2c0-1.5-1-2-2-3.5-1 1.5-2 2-2 3.5a2 2 0 002 2z',
-  fit: 'M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4', top: 'M10 3l7 3.5-7 3.5-7-3.5zM3 10.5l7 3.5 7-3.5M3 14l7 3.5 7-3.5'
+  fit: 'M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4', download: 'M10 3v10M6 9l4 4 4-4M4 16h12', copy: 'M7 7h10v10H7zM13 7V3H3v10h4', top: 'M10 3l7 3.5-7 3.5-7-3.5zM3 10.5l7 3.5 7-3.5M3 14l7 3.5 7-3.5'
 };
 export const icon = (name, cls = '') => html`<svg class="ic ${cls}" viewBox="0 0 20 20" aria-hidden="true"><path d="${P[name] || ''}"/></svg>`;
 
 /* ---------- Status badges: always icon + text ---------- */
-const STATUS = { 0: ['idle', '○', 'Not started'], 1: ['active', '◐', 'In progress'], 2: ['done', '✓', 'Completed'], behind: ['active', '◐', 'In progress – behind schedule'], ontrack: ['good', '◐', 'In progress – on schedule'], overdue: ['bad', '⚠', 'Overdue'], none: ['idle', '–', 'No Cx status'] };
+const MARK = {
+  empty: 'M6 1.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9z', half: 'M6 1.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9z', check: 'M2 6.5l2.8 2.8L10 3.5', alert: 'M6 1.5l5 9H1zM6 5v2.2M6 8.9v.1', none: 'M3 6h6'
+};
+const mark = k => html`<svg class="mk" viewBox="0 0 12 12" aria-hidden="true"><path d="${MARK[k]}"/>${k === 'half' ? html`<path class="f" d="M6 1.5a4.5 4.5 0 000 9z"/>` : ''}</svg>`;
+const STATUS = { 0: ['idle', 'empty', 'Not started'], 1: ['active', 'half', 'In progress'], 2: ['done', 'check', 'Completed'], behind: ['active', 'half', 'In progress – behind schedule'], ontrack: ['good', 'half', 'In progress – on schedule'], overdue: ['bad', 'alert', 'Overdue'], none: ['idle', 'none', 'No Cx status'] };
 export const statusText = s => STATUS[s][2];
-export const statusMark = s => STATUS[s][1];
-export const badge = (s, label) => html`<span class="badge ${STATUS[s][0]}"><i aria-hidden="true">${STATUS[s][1]}</i>${label || STATUS[s][2]}</span>`;
+export const statusMark = s => mark(STATUS[s][1]);
+export const badge = (s, label) => html`<span class="badge ${STATUS[s][0]}">${statusMark(s)}${label || STATUS[s][2]}</span>`;
 export const varianceTag = pts => pts === null || pts === undefined ? '–' : html`<span class="variance ${pts < 0 ? 'neg' : pts > 0 ? 'pos' : ''}">${pts > 0 ? '+' : ''}${Number(pts).toFixed(1).replace('-', '−')}%</span>`;
 export const meter = (f, cls = '') => html`<span class="meter ${cls}"><i style="transform:scaleX(${Math.max(0, Math.min(1, f || 0))})"></i></span>`;
 
@@ -180,6 +184,8 @@ addEventListener('scroll', hideTip, true);
 /* ---------- Popover, dialog, side panel ---------- */
 let popDone;
 export function closePopover() { const f = popDone; popDone = null; f?.(); }
+/** The button of the open popover was drawn again: find(old) returns the new one. */
+export function reanchor(find) { const old = popDone?.anchor; if (old && !old.isConnected) { const b = find(old); if (b) popDone.move(b); } }
 export function popover(anchor, content, align = 'start') {
   const again = popDone?.anchor === anchor;
   closePopover();
@@ -187,14 +193,20 @@ export function popover(anchor, content, align = 'start') {
   const box = document.createElement('div');
   box.className = 'popover'; box.innerHTML = content;
   $('#layer').append(box);
-  place(box, anchor.getBoundingClientRect(), 6, align);
+  // Stays at its button when the page behind it scrolls or is drawn again.
+  const follow = () => { if (anchor.isConnected) place(box, anchor.getBoundingClientRect(), 6, align); };
+  const scrolled = e => { if (!box.contains(e.target)) follow(); };
+  follow();
+  addEventListener('scroll', scrolled, true); addEventListener('resize', follow);
+  box.addEventListener('input', () => requestAnimationFrame(follow));
   anchor.setAttribute('aria-expanded', 'true');
   const away = e => { if (!box.contains(e.target) && !anchor.contains(e.target)) closePopover(); };
   const key = e => { if (e.key === 'Escape') { closePopover(); anchor.focus(); } };
   setTimeout(() => document.addEventListener('pointerdown', away));
   document.addEventListener('keydown', key);
-  popDone = () => { box.remove(); anchor.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key); };
+  popDone = () => { removeEventListener('scroll', scrolled, true); removeEventListener('resize', follow); box.remove(); anchor.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key); };
   popDone.anchor = anchor;
+  popDone.move = b => { anchor = popDone.anchor = b; b.setAttribute('aria-expanded', 'true'); follow(); };
   $('input, button', box)?.focus({ preventScroll: true });
   return box;
 }
