@@ -34,10 +34,10 @@ export function buildModel(snap) {
   });
   for (const n of nodes) {
     if (!n.leaf) continue;
-    if (n.alias) n.eq.alias = n.alias;
+    if (n.alias && n.eq) n.eq.alias = n.alias;
     n.status = nodeStatus(n, date);
     if (n.eq) n.eq.steps[n.level] = n.status;
-    n.rate = n.level < 3 && n.eq ? n.eq.lv[n.level].rate : 0;
+    n.rate = n.level < 3 && n.eq ? n.eq.lv[n.level]?.rate ?? 0 : 0;
   }
   for (const s of snap.scurve) s.byDay = new Map(s.points.map(p => [p[0], p]));
   return { snap, date, eq, byId, nodes, disciplines, vendors: [...new Set(eq.map(e => e.vendor))].sort(), types: [...new Set(eq.map(e => e.type))].sort(), levels: snap.levels };

@@ -4,7 +4,7 @@ import { app, html, $, $$, on, icon, day, dayShort, monthName, pct, num, plural,
 import { LEVELS } from './model.js';
 import { multiSelect, sourceButton } from './table.js';
 
-// Days shown after the data date. 'all' runs to the last finish of the schedule; it is set when the page opens.
+// Days shown after the data date. 'all' is the whole schedule, from its first start to its last finish; it is set when the page opens.
 const WINDOWS = { 1: 30, 3: 91, 6: 182, all: 182 }, WIN_NAMES = { 1: '1M', 3: '3M', 6: '6M', all: 'All' }, STATES = [0, 'ontrack', 'behind', 'overdue', 2, 'none'], FIELDS = [['all', 'All fields'], ['id', 'Equipment ID'], ['system', 'System'], ['name', 'Activity name'], ['disc', 'Discipline']];
 const ROW = 30, HEAD = 50;
 const COLS = [['name', 'Activity or Equipment ID', 370], ['desc', 'Description', 150], ['system', 'System', 80], ['start', 'Start', 98], ['finish', 'Finish', 98], ['pct', '% Complete', 92], ['status', 'Status', 112]];
@@ -15,11 +15,15 @@ const inHeader = n => (!app.disc.size || app.disc.has(n.disc)) && (!app.vendor.s
 
 export function timeline(el, params) {
   const m = app.model, date = m.date, nodes = m.nodes, url = new URLSearchParams(params?.url || '');
+  const first = nodes.reduce((a, n) => n.leaf && n.start !== null && n.start < a ? n.start : a, date);
   WINDOWS.all = Math.max(30, ...nodes.filter(n => n.leaf && n.finish !== null).map(n => n.finish - date + 1));
   if (!nodes.length) { el.innerHTML = html`<section class="card">${emptyState('No schedule published', 'Upload the Cx Schedule workbook to the Inbox, or in Admin, Data.')}</section>`; return; }
   const list = k => new Set((url.get(k) || '').split('|').filter(Boolean));
-  const f = { level: new Set([...list('level')].map(Number)), system: list('system'), status: new Set([...list('status')].map(s => /^\d$/.test(s) ? +s : s)), win: WINDOWS[url.get('win')] ? url.get('win') : '1', q: url.get('q') || '', by: url.get('by') || 'all' };
-  const open = new Set(nodes.filter(n => !n.leaf && n.depth < 2).map(n => n.i)), width = Object.fromEntries(COLS.map(c => [c[0], c[2]]));
+  const f = { level: new Set([...list('level')].map(Number)), system: list('system'), status: new Set([...list('status')].map(s => /^\d$/.test(s) ? +s : s)), win: WINDOWS[url.get('win')] ? url.get('win') : 'all', q: url.get('q') || '', by: url.get('by') || 'all' };
+  // Starts with one bar per Cx level, so the whole schedule fits on the screen. A filter opens the levels it leaves.
+  const open = new Set(), width = Object.fromEntries(COLS.map(c => [c[0], c[2]]));
+  const unfold = () => { for (const n of nodes) if (!n.leaf && n.depth < 2 && (!f.level.size || f.level.has(n.level))) open.add(n.i); };
+  if (f.level.size + f.system.size + f.status.size) unfold();
   const holidays = new Set((app.settings.holidays || '').split(/[\s,;]+/).map(s => Date.parse(s) / 864e5)), leaves = nodes.filter(n => n.leaf).length;
   const phone = () => innerWidth < 760;
 
@@ -44,7 +48,7 @@ export function timeline(el, params) {
   el.innerHTML = html`<div class="toolbar gantt-tools">
       <div class="level-chips" role="group" aria-label="Cx level">${LEVELS.map((l, i) => html`<button data-level="${i}" aria-pressed="false" data-tip="${m.levels[i].name}: ${statusText(top[i])}">${dot(top[i])}${l}</button>`)}</div>
       <button class="btn" data-pick="system" aria-expanded="false">System${icon('down')}</button><button class="btn" data-pick="status" aria-expanded="false">Status${icon('down')}</button>
-      <div class="seg" role="group" aria-label="Time window">${Object.keys(WINDOWS).map(w => html`<button data-win="${w}" data-tip="${w === 'all' ? 'Every activity up to the last finish in the schedule' : `Next ${plural(+w, 'month')} from the data date`}">${WIN_NAMES[w]}</button>`)}</div>
+      <div class="seg" role="group" aria-label="Time window">${Object.keys(WINDOWS).map(w => html`<button data-win="${w}" data-tip="${w === 'all' ? 'The whole schedule, from the first start to the last finish' : `Next ${plural(+w, 'month')} from the data date`}">${WIN_NAMES[w]}</button>`)}</div>
       <button class="btn" data-cols></button>
       <label class="searchbox">${icon('search')}<select data-by aria-label="Search by">${FIELDS.map(([k, v]) => html`<option value="${k}" ${k === f.by ? html`selected` : ''}>${v}</option>`)}</select><input type="search" placeholder="Search activities" aria-label="Search activities" value="${f.q}"></label>
       <span class="tool-end"><button class="btn" data-exp="1">Expand all</button><button class="btn" data-exp="0">Collapse all</button>
@@ -53,7 +57,7 @@ export function timeline(el, params) {
     <div class="legend gantt-legend"><span><b>Circles 1 to 5</b> CxL1 to CxL3 of that equipment, CxL4 and CxL5 of the whole level</span>${STATES.map(s => html`<span>${dot(s)}${statusText(s)}</span>`)}${info('The ring marks the level of that row. A group bar shows the share of each status. Filled part of a bar is complete. « means the activity started before the visible dates. No Cx status means no progress has been reported for that line. CxL1 to CxL3 dates come from the Daily Cx Work Summary, CxL4 and CxL5 dates from the Cx Schedule.')}</div>
     <div class="gantt" tabindex="0" role="region" aria-label="Cx schedule timeline"><div class="gantt-in"><div class="gantt-head"></div><div class="gantt-grid"></div><div class="gantt-rows"></div></div></div><p class="pager" id="count"></p>`;
   const box = $('.gantt', el), inner = $('.gantt-in', el), rowsEl = $('.gantt-rows', el);
-  let shown = [], wide = innerWidth >= 1600, px = 24, from = date, days = 30, left = 0, hits = 0;
+  let shown = [], wide = innerWidth >= 1800, px = 24, from = date, days = 30, left = 0, hits = 0;
 
   const text = n => ({ all: [n.name, n.alias, n.eq?.desc, n.system, n.disc].join(' '), id: n.eq ? n.name + ' ' + n.alias : '', system: n.system, name: n.name, disc: n.disc })[f.by].toLowerCase();
   /** Activities left after every filter. */
@@ -61,11 +65,11 @@ export function timeline(el, params) {
     const to = date + WINDOWS[f.win], q = f.q.trim().toLowerCase();
     return nodes.filter(n => n.leaf && n.start !== null
       && (!f.level.size || f.level.has(n.level)) && (!f.system.size || f.system.has(n.system)) && (!f.status.size || f.status.has(n.status))
-      && inHeader(n) && n.start <= to && (n.finish >= date || n.status === 'overdue' || n.level > 2) && (!q || text(n).includes(q)));
+      && inHeader(n) && n.start <= to && (f.win === 'all' || n.finish >= date || n.status === 'overdue' || n.level > 2) && (!q || text(n).includes(q)));
   };
   app.listed = () => matches().map(n => ({ disc: n.disc, vendor: n.eq?.vendor }));
   function compute() {
-    from = date - Math.round(WINDOWS[f.win] * .12);
+    from = f.win === 'all' ? first - 3 : date - Math.round(WINDOWS[f.win] * .12);
     const q = f.q.trim(), keep = new Uint8Array(nodes.length), list = matches();
     days = date + WINDOWS[f.win] - from + 1; hits = list.length;
     for (const n of list) for (let p = n; p && !keep[p.i]; p = p.up) keep[p.i] = 1;
@@ -82,7 +86,7 @@ export function timeline(el, params) {
   function frame() {
     const c = cols();
     left = c.reduce((s, x) => s + (phone() ? 200 : width[x[0]]), 0);
-    px = Math.max({ 1: 20, 3: 9, 6: 5, all: 2 }[f.win], (box.clientWidth - Math.min(left, box.clientWidth * .6)) / days);
+    px = Math.max({ 1: 20, 3: 9, 6: 5, all: 2 }[f.win], (box.clientWidth - (f.win === 'all' ? left : Math.min(left, box.clientWidth * .6))) / days);
     const full = left + days * px, at = d => left + (d - from) * px, heads = [], cells = [], shade = [];
     for (let d = from; d < from + days; d++) {
       const wd = new Date(d * 864e5).getUTCDay(), dom = new Date(d * 864e5).getUTCDate();
@@ -131,7 +135,7 @@ export function timeline(el, params) {
     $('#count', el).innerHTML = shown.length ? html`${noVendor}` : html`<span>No activities match.${noVendor} Try a longer time window or <button class="btn link" data-reset>reset the filters</button>.</span>`;
     const u = new URLSearchParams();
     for (const k in NAMES) if (f[k].size) u.set(k, [...f[k]].join('|'));
-    if (f.win !== '1') u.set('win', f.win);
+    if (f.win !== 'all') u.set('win', f.win);
     if (f.q) u.set('q', f.q);
     if (f.by !== 'all') u.set('by', f.by);
     history.replaceState(null, '', '#/schedule/timeline' + (u.size ? '?' + u : ''));
@@ -142,6 +146,7 @@ export function timeline(el, params) {
   on(el, 'click', '[data-level]', (e, b) => {
     const l = +b.dataset.level, adding = !f.level.has(l);
     adding ? f.level.add(l) : f.level.delete(l);
+    if (adding) unfold();
     // CxL4 and CxL5 start months after the data date: widen the window instead of showing an empty chart.
     const inLevel = () => matches().filter(n => n.level === l).length, was = f.win;
     let part = !inLevel();
@@ -166,7 +171,7 @@ export function timeline(el, params) {
   on(el, 'click', '[data-pick]', (e, b) => {
     const k = b.dataset.pick, leafs = nodes.filter(n => n.leaf);
     const opts = k === 'status' ? STATES.map(s => [s, statusText(s)]) : [...new Set(leafs.map(n => n.system).filter(Boolean))].sort().map(s => [s, s]);
-    multiSelect(b, opts, f[k], set => { f[k] = set; refresh(true); });
+    multiSelect(b, opts, f[k], set => { f[k] = set; if (set.size) unfold(); refresh(true); });
   });
   $('.searchbox input', el).addEventListener('input', debounce(e => { f.q = e.target.value; refresh(true); }, 200));
   $('[data-by]', el).addEventListener('change', e => { f.by = e.target.value; refresh(true); });
