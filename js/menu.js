@@ -9,13 +9,15 @@ export const ITEMS = {
   'admin/data': ['Data', 'file'], 'admin/users': ['Users', 'user'], 'admin/log': ['Activity log', 'clock'], 'admin/sidebar': ['Sidebar', 'menu'], 'admin/system': ['System settings', 'settings'],
   'sim/cdu': ['Cooling Distribution Unit', 'sim', 'equipment-simulation/mechanical/CDU-650kW-SoO.html'], 'sim/hct': ['Hybrid Cooling Tower', 'sim', 'equipment-simulation/mechanical/HCT-HXV3-SoO.html'],
   'sim/fwu': ['Fan Wall Unit', 'sim', 'equipment-simulation/mechanical/FWU-460kW-SoO.html'], 'sim/generator': ['Generator', 'sim', 'equipment-simulation/electrical/GENSET-3512B-SoO.html'],
-  'sim/preaction': ['Pre Action System', 'sim', 'equipment-simulation/fire/PreAction-SoO.html']
+  'sim/preaction': ['Pre Action System', 'sim', 'equipment-simulation/fire/PreAction-SoO.html'],
+  'cgk1/dh1': ['Data Hall 1', 'load'], 'cgk1/dh2': ['Data Hall 2', 'load'], 'cgk1/dh3': ['Data Hall 3', 'load'], 'cgk1/dh4': ['Data Hall 4', 'load'], cgk2: ['CGK2', 'folder']
 };
-const FOLDERS = { progress: ['Cx Progress', 'progress'], schedule: ['Cx schedule', 'schedule'], sim: ['Equipment Simulation', 'sim'], 'sim-mech': ['Mechanical', 'mech'], 'sim-elec': ['Electrical', 'elec'], 'sim-fire': ['Fire', 'fire'], links: ['Project links', 'links'], admin: ['Admin', 'admin'] };
+const FOLDERS = { loadbank: ['Load Bank Plan', 'load'], cgk1: ['CGK1', 'folder'], progress: ['Cx Progress', 'progress'], schedule: ['Cx schedule', 'schedule'], sim: ['Equipment Simulation', 'sim'], 'sim-mech': ['Mechanical', 'mech'], 'sim-elec': ['Electrical', 'elec'], 'sim-fire': ['Fire', 'fire'], links: ['Project links', 'links'], admin: ['Admin', 'admin'] };
 // A list is a folder: its id first, then its contents.
 const DEFAULT = [
   ['progress', 'summary', ['schedule', 'schedule/overview', 'schedule/timeline'], 'daily', 'overall', 'vendors', 'scurve', 'equipment', 'issues'],
   ['sim', ['sim-mech', 'sim/cdu', 'sim/hct', 'sim/fwu'], ['sim-elec', 'sim/generator'], ['sim-fire', 'sim/preaction']],
+  ['loadbank', ['cgk1', 'cgk1/dh1', 'cgk1/dh2', 'cgk1/dh3', 'cgk1/dh4'], 'cgk2'],
   'building', ['links'], 'settings', ['admin', 'admin/data', 'admin/users', 'admin/log', 'admin/sidebar', 'admin/system']
 ];
 export const MAX_FOLDERS = 3;
@@ -36,7 +38,7 @@ export function defaultTree(links = []) {
   find(tree, 'links').n.items = links.map(l => node({ ...l, type: 'link' }));
   return tree;
 }
-/** Builds the menu from the server's answer. A built-in page the saved order does not know yet goes to its default place. */
+/** Builds the menu from the server's answer. A built-in page the saved order does not know yet goes to its default place, with the folders it needs. */
 export function treeOf(saved) {
   if (!saved?.items) return defaultTree(saved?.links);
   const tree = [], folders = new Map([['', tree]]);
@@ -47,7 +49,16 @@ export function treeOf(saved) {
     if (n.items) folders.set(n.id, n.items);
   }
   const known = new Set(saved.items.map(x => x.id));
-  walk(defaultTree(), (n, parent) => { if (n.type === 'page' && !known.has(n.id)) (folders.get(parent?.id) || tree).push(node(n)); });
+  const base = defaultTree();
+  // Before the first item that follows it in the default order, or else at the end.
+  const add = (n, parent) => {
+    const list = parent ? folders.get(parent.id) || add(parent, find(base, parent.id).parent) : tree, order = (parent ? parent.items : base).map(x => x.id);
+    const next = order.slice(order.indexOf(n.id) + 1), at = list.findIndex(x => next.includes(x.id)), item = node(n);
+    list.splice(at < 0 ? list.length : at, 0, item);
+    if (item.items) folders.set(n.id, item.items);
+    return item.items;
+  };
+  walk(base, (n, parent) => { if (n.type === 'page' && !known.has(n.id)) add(n, parent); });
   return tree;
 }
 

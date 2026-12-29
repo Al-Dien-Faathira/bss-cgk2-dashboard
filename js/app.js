@@ -12,18 +12,23 @@ const CONFIDENTIAL = 'CONFIDENTIAL — For authorized project personnel only. Do
 const admin = name => async el => (await import('./admin.js'))[name](el);
 // three.js is large, so the 3D page loads only when it is opened.
 const building = async (el, p) => (await import('./building3d.js')).building3d(el, p);
+const loadBank = hall => async (el, p) => (await import('./loadbank.js')).loadBankPage(el, p, hall);
+const cgk2 = el => { el.innerHTML = html`<section class="card">${emptyState('Coming soon', 'The load bank plan of CGK2 will be added here.')}</section>`; };
 
 // key: [page, needs published data]. Names, icons and the order of the menu are in menu.js.
 const PAGES = {
   summary: [pages.summary, 1], 'schedule/overview': [pages.overview, 1], 'schedule/timeline': [timeline, 1],
   daily: [pages.daily, 1], overall: [pages.overall, 1], vendors: [pages.vendors, 1], scurve: [pages.scurve, 1], equipment: [pages.equipment, 1], issues: [pages.issues, 0],
   building: [building, 0], settings: [settingsPage, 0],
+  'cgk1/dh1': [loadBank('DH1'), 0], 'cgk1/dh2': [loadBank('DH2'), 0], 'cgk1/dh3': [loadBank('DH3'), 0], 'cgk1/dh4': [loadBank('DH4'), 0], cgk2: [cgk2, 0],
   'admin/data': [admin('dataPage'), 0], 'admin/users': [admin('usersPage'), 0], 'admin/log': [admin('logPage'), 0], 'admin/sidebar': [admin('sidebarPage'), 0], 'admin/system': [admin('systemPage'), 0]
 };
-const TABBED = ['schedule', 'admin']; // folders whose pages share one title and tabs
+const TABBED = ['schedule', 'admin', 'cgk1']; // folders whose pages share one title and tabs
+const titleOf = key => (key.startsWith('cgk') ? label('loadbank') + ' ' : '') + label(TABBED.includes(key.split('/')[0]) ? key.split('/')[0] : key);
 const allowed = key => Object.hasOwn(PAGES, key) && (!key.startsWith('admin/') || app.user.role === 'developer');
 const logos = () => html`<span class="logos"><img class="de" src="assets/logo-de.png" alt="Digital Edge"><img class="on-light" src="assets/logo-cta.png" alt="Commtech Asia"><img class="on-dark" src="assets/logo-cta-white.png" alt="Commtech Asia"></span>`;
-app.landingPages = () => Object.keys(PAGES).filter(k => !k.startsWith('admin/') && shown(k)).map(k => [k, (k.startsWith('schedule/') ? label('schedule') + ': ' : '') + label(k)]);
+const fullName = key => key.includes('/') ? titleOf(key) + ': ' + label(key) : titleOf(key);
+app.landingPages = () => Object.keys(PAGES).filter(k => !k.startsWith('admin/') && shown(k)).map(k => [k, fullName(k)]);
 
 /* ---------- Sign in ---------- */
 /** Text that appears letter by letter. */
@@ -288,7 +293,7 @@ function render(keep) {
   const draw = () => {
     const main = $('#page'), el = document.createElement('div'), tabs = TABBED.includes(group);
     el.className = 'page p-' + key.replace('/', '-');
-    main.innerHTML = html`<div class="page-head"><h1>${label(tabs ? group : key)}</h1>${tabs ? html`<div class="tabs">${Object.keys(PAGES).filter(k => k.startsWith(group + '/') && (k === key || shown(k))).map(k => html`<a href="#/${k}" ${k === key ? html`aria-current="page"` : ''}>${label(k)}</a>`)}</div>` : ''}</div>`;
+    main.innerHTML = html`<div class="page-head"><h1>${titleOf(key)}</h1>${tabs ? html`<div class="tabs">${Object.keys(PAGES).filter(k => k.startsWith(group + '/') && (k === key || shown(k))).map(k => html`<a href="#/${k}" ${k === key ? html`aria-current="page"` : ''}>${label(k)}</a>`)}</div>` : ''}</div>`;
     main.append(el);
     markPage();
     // Open every folder that holds the current page.
@@ -330,10 +335,10 @@ function searchBox() {
     const has = s => s.toLowerCase().includes(q), first = (list, f, n) => { const out = []; for (const x of list) if (f(x) && out.push(x) === n) break; return out; };
     const eq = m ? first(m.eq, e => has(e.id + ' ' + e.alias + ' ' + e.desc), 7) : [], ven = m ? first(m.vendors, has, 4) : [];
     const acts = m ? first(m.nodes, n => n.depth > 1 && !n.eq && n.start <= m.date + 182 && n.finish >= m.date && has(n.name), 4) : [];
-    const menus = first(Object.keys(PAGES).filter(k => allowed(k) && shown(k)), k => has(label(k)), 3);
+    const menus = first(Object.keys(PAGES).filter(k => allowed(k) && shown(k)), k => has(fullName(k)), 4);
     const part = (title, list) => list.length ? html`<p>${title}</p>${list}` : '';
     box.innerHTML = html`${part('Equipment', eq.map(e => html`<button data-eq="${e.id}"><b>${e.id}</b><small>${e.desc}</small></button>`))}${part('Vendors', ven.map(v => html`<button data-v="${v}"><b>${v}</b></button>`))}
-      ${part('Activities', acts.map(n => html`<button data-a="${n.i}"><b>${n.name}</b><small>${day(n.start)} to ${day(n.finish)}</small></button>`))}${part('Menus', menus.map(k => html`<button data-m="${k}"><b>${label(k)}</b></button>`))}
+      ${part('Activities', acts.map(n => html`<button data-a="${n.i}"><b>${n.name}</b><small>${day(n.start)} to ${day(n.finish)}</small></button>`))}${part('Menus', menus.map(k => html`<button data-m="${k}"><b>${fullName(k)}</b></button>`))}
       ${eq.length + ven.length + acts.length + menus.length ? '' : html`<p>No results for “${input.value}”</p>`}`;
     box.hidden = false;
   };
@@ -406,7 +411,7 @@ document.addEventListener('keydown', e => {
 /* ---------- Product tour ---------- */
 async function tour() {
   const steps = [
-    [innerWidth < 760 ? '.bottom' : '.menu', 'Menus', 'Cx Progress holds every commissioning report. Cx schedule inside it has two pages: Overview and Timeline. Equipment Simulation opens interactive equipment animations in a new tab. 3D Building shows the building and its equipment.'],
+    [innerWidth < 760 ? '.bottom' : '.menu', 'Menus', 'Cx Progress holds every commissioning report. Cx schedule inside it has two pages: Overview and Timeline. Equipment Simulation opens interactive equipment animations in a new tab. Load Bank Plan shows the racks and load banks of each data hall. 3D Building shows the building and its equipment.'],
     ['.search', 'Search', 'Find equipment, vendors and activities from anywhere. Press / to start typing.'],
     ['.context', 'Data date', 'See which day the data is from, or open an earlier day.'],
     ['.filters', 'Filters', 'Show one discipline or vendor. The choice applies to every menu.'],
