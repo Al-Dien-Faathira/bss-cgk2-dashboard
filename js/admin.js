@@ -1,6 +1,7 @@
 // Developer pages: data review and publishing, users, activity log, system settings.
 import { app, api, ask, known, html, $, $$, on, icon, toast, dialog, confirmBox, day, stamp, num, pct, plural, today, emptyState, info, cardRows } from './core.js';
 import { table } from './table.js';
+import { ITEMS, MAX_FOLDERS, treeOf, defaultTree, flat, walk, find, nameOf, iconOf, isAdmin, holdsAdmin, foldersIn } from './menu.js';
 
 const dl = list => html`<dl class="rows">${list.map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>`;
 const size = n => n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1000)) + ' KB';
@@ -15,7 +16,7 @@ const send = async (action, payload) => { const r = await api(action, payload); 
 
 const DAY = 864e5, dayStart = d => d * DAY - 7 * 36e5;
 const READS = {
-  data: () => [['getInboxStatus'], ['getDraft'], ['listSnapshots']], users: () => [['listUsers']], system: () => [['getSettings'], ['getAllLinks']],
+  data: () => [['getInboxStatus'], ['getDraft'], ['listSnapshots']], users: () => [['listUsers']], system: () => [['getSettings']], sidebar: () => [['getSidebar']],
   log: () => [['getLogs', { from: dayStart(today() - 6), to: dayStart(today() + 1) - 1 }]]
 };
 /**
@@ -197,15 +198,14 @@ const FIELDS = {
   Protection: [['anti_copy', 'Block copying', 'bool'], ['block_print', 'Block printing', 'bool']]
 };
 
-export const systemPage = page('system', (el, [s, links]) => {
+export const systemPage = page('system', (el, [s]) => {
   const input = ([k, label, type, hint]) => {
     const v = s[k];
     if (type === 'bool') return html`<div class="set"><b class="label">${label}${hint ? info(hint) : ''}</b><button type="button" class="switch" role="switch" aria-checked="${!!v}" aria-label="${label}" data-key="${k}"><i></i></button></div>`;
     const c = Array.isArray(type) ? html`<select name="${k}" aria-label="${label}">${type.map(([a, t]) => html`<option value="${a}" ${a === v ? html`selected` : ''}>${t}</option>`)}</select>` : type === 'area' ? html`<textarea name="${k}" rows="1" aria-label="${label}">${v}</textarea>` : html`<input name="${k}" type="${type || 'text'}" value="${v}" aria-label="${label}">`;
     return html`<div class="field"><span class="label">${label}${hint ? info(hint) : ''}</span>${c}</div>`;
   };
-  el.innerHTML = html`<form class="card panel">${Object.entries(FIELDS).map(([t, f]) => html`<section><h2>${t}</h2><div class="controls">${f.map(input)}</div></section>`)}<div class="foot"><button class="btn primary">Save system settings</button></div></form>
-    <section class="card"><div class="section-head"><h2>Project links</h2><span class="grow"></span><button class="btn" data-add>${icon('plus')}Add link</button><button class="btn primary" data-save-links>Save links</button></div><div id="links"></div></section>`;
+  el.innerHTML = html`<form class="card panel">${Object.entries(FIELDS).map(([t, f]) => html`<section><h2>${t}</h2><div class="controls">${f.map(input)}</div></section>`)}<div class="foot"><button class="btn primary">Save system settings</button></div></form>`;
   on(el, 'click', '.switch[data-key]', (e, b) => b.setAttribute('aria-checked', b.getAttribute('aria-checked') !== 'true'));
   $('form', el).onsubmit = e => {
     e.preventDefault();
@@ -220,10 +220,126 @@ export const systemPage = page('system', (el, [s, links]) => {
       toast('System settings saved');
     });
   };
-  const draw = () => { $('#links', el).innerHTML = links.length ? html`<div class="link-row"><span>Name</span><span>Address</span><span>Description</span></div>${links.map((l, i) => html`<div class="link-row" data-i="${i}"><input data-f="name" value="${l.name}" aria-label="Name"><input data-f="url" type="url" placeholder="https://" value="${l.url}" aria-label="Address"><input data-f="description" value="${l.description}" aria-label="Description"><button class="btn danger" data-remove>Remove</button></div>`)}` : emptyState('No project links', 'Add the first link.'); };
-  on(el, 'input', '[data-f]', (e, t) => { links[t.closest('[data-i]').dataset.i][t.dataset.f] = t.value; });
-  on(el, 'click', '[data-remove]', (e, t) => { links.splice(t.closest('[data-i]').dataset.i, 1); draw(); });
-  on(el, 'click', '[data-add]', () => { links.push({ name: '', url: '', description: '', active: true }); draw(); $('#links .link-row:last-child input').focus(); });
-  on(el, 'click', '[data-save-links]', (e, b) => run(b, async () => { links = await send('saveLinks', { links }); draw(); app.drawLinks(); toast('Project links saved'); }));
+});
+
+/* ---------- Sidebar ---------- */
+export const sidebarPage = page('sidebar', (el, [saved], again) => {
+  const same = () => JSON.stringify(flat(draft)) === JSON.stringify(flat(treeOf(saved)));
+  let draft = app.menuDraft || treeOf(saved); // unsaved changes survive a visit to another page
+  el.innerHTML = html`<section class="card side-edit"><div class="section-head"><h2>Menu order</h2><span class="grow"></span>
+      <button class="btn" data-new="folder">${icon('plus')}Add folder</button><button class="btn" data-new="link">${icon('plus')}Add link</button><button class="btn" data-reset>Reset to default</button></div>
+    <p class="note">The sidebar shows your changes at once, for you only. Everyone gets them after you save.</p>
+    <ol class="menu-tree"></ol>
+    <div class="foot"><span role="status"></span><button class="btn" data-discard>Discard changes</button><button class="btn primary" data-save>Save sidebar</button></div></section>`;
+  const status = $('[role=status]', el);
+
+  const row = (n, depth, i, count, off) => {
+    const name = nameOf(n), kind = n.type === 'folder' ? n.items.length ? plural(n.items.length, 'item') : 'Empty, so not in the menu' : n.type === 'link' ? n.url || 'Link not added yet' : n.name ? 'Page: ' + ITEMS[n.id][0] : '';
+    const tool = (act, ic, text, disabled) => html`<button class="btn icon" data-act="${act}" aria-label="${text}: ${name}" data-tip="${text}" ${disabled ? html`disabled` : ''}>${icon(ic)}</button>`;
+    return html`<li data-id="${n.id}" draggable="true" class="${off ? 'off' : ''}" style="--in:${depth}">${icon('grip', 'grip')}${icon(iconOf(n))}<div><b>${name}</b>${kind ? html`<small>${kind}</small>` : ''}</div>
+      ${n.hidden ? html`<span class="tag">Hidden</span>` : ''}
+      <span class="tools">${tool('up', 'up', 'Move up', !i)}${tool('down', 'down', 'Move down', i === count - 1)}${holdsAdmin(n) ? html`<span class="btn icon" aria-hidden="true"></span>` : tool('hide', n.hidden ? 'hide' : 'eye', n.hidden ? 'Show' : 'Hide')}${tool('edit', 'edit', 'Edit')}</span></li>`;
+  };
+  const draw = message => {
+    const rows = [];
+    walk(draft, (n, parent, depth, off) => { const list = parent ? parent.items : draft; rows.push(row(n, depth, list.indexOf(n), list.length, off)); });
+    $('.menu-tree', el).innerHTML = html`${rows}`;
+    const clean = same();
+    app.menuDraft = clean ? null : draft;
+    $('[data-save]', el).disabled = $('[data-discard]', el).disabled = clean;
+    status.textContent = message || (clean ? 'No unsaved changes' : 'Unsaved changes');
+    el.dataset.used = clean ? '' : 1;
+    app.drawMenu(draft);
+  };
+  const focusRow = (id, act) => { const li = $(`li[data-id="${CSS.escape(id)}"]`, el), b = act && $(`[data-act=${act}]`, li); (b && !b.disabled ? b : $('[data-act=edit]', li))?.focus(); };
+  /** Folders that may hold this item: not itself or its own contents, and never deeper than the limit. */
+  const places = n => {
+    const inside = new Set(), out = [['', 'Main menu']];
+    if (n) walk([n], x => inside.add(x.id));
+    walk(draft, (f, p, depth) => { if (f.items && !inside.has(f.id) && depth + 1 + (n ? foldersIn(n) : 0) <= MAX_FOLDERS) out.push([f.id, '\u2003'.repeat(depth) + nameOf(f)]); });
+    return out;
+  };
+  const move = (n, to, index) => {
+    const from = find(draft, n.id)?.list, list = to ? find(draft, to).n.items : draft;
+    if (from) { const i = from.indexOf(n); from.splice(i, 1); if (from === list && i < index) index--; }
+    list.splice(index ?? list.length, 0, n);
+  };
+
+  const edit = async (n, fresh) => {
+    const at = fresh ? '' : find(draft, n.id).parent?.id || '', page = n.type === 'page', spots = places(n);
+    const removable = !fresh && !page && !isAdmin(n.id);
+    const r = await dialog({
+      title: (fresh ? 'Add ' : 'Edit ') + (page ? 'page' : n.type),
+      body: html`<label class="field">Name in the menu<input name="name" maxlength="80" value="${n.name}" placeholder="${page ? ITEMS[n.id][0] : ''}" autocomplete="off">${page ? html`<small>Leave empty to use ${ITEMS[n.id][0]}.</small>` : ''}</label>
+        ${n.type === 'link' ? html`<label class="field">Address<input name="url" type="url" maxlength="500" placeholder="https://" value="${n.url}" autocomplete="off"></label><label class="field">Description<input name="description" maxlength="200" value="${n.description}" autocomplete="off"><small>Shown when the pointer is on the link.</small></label>` : ''}
+        <label class="field">Location<select name="parent">${spots.map(([id, t]) => html`<option value="${id}" ${id === at ? html`selected` : ''}>${t}</option>`)}</select></label>
+        ${removable && n.items?.length ? html`<p class="note">If you remove this folder, its contents move up one level.</p>` : ''}`,
+      actions: [...(removable ? [['Remove ' + n.type, 'remove', 'danger']] : []), ['Cancel', ''], [fresh ? 'Add ' + n.type : 'Apply', 'ok', 'primary']],
+      onSubmit: d => {
+        if (d.action === 'remove') return;
+        d.name = d.name.trim(); if (d.url) d.url = d.url.trim();
+        if (!d.name && !page) throw new Error('Enter a name');
+        if (d.url && !/^https:\/\/[^\s"'<>]+$/i.test(d.url)) throw new Error('The address must start with https://');
+      }
+    });
+    if (!r) return;
+    if (r.action === 'remove') {
+      const { list, parent } = find(draft, n.id);
+      list.splice(list.indexOf(n), 1, ...(n.items || []));
+      draw(nameOf(n) + ' removed');
+      return parent ? focusRow(parent.id) : $('[data-new]', el).focus();
+    }
+    n.name = page && r.name === ITEMS[n.id][0] ? '' : r.name;
+    if (n.type === 'link') { n.url = r.url; n.description = r.description.trim(); }
+    if (fresh || r.parent !== at) {
+      if (r.parent && holdsAdmin(n)) { let off = false; walk(draft, (x, p, d, o) => { if (x.id === r.parent) off = o; }); if (off) return toast('Admin can’t go into a hidden folder', 'error'); }
+      move(n, r.parent);
+    }
+    draw(nameOf(n) + (fresh ? ' added' : ' changed'));
+    focusRow(n.id);
+  };
+
+  on(el, 'click', '[data-new]', (e, b) => edit({ id: crypto.randomUUID(), type: b.dataset.new, name: '', url: '', description: '', hidden: false, ...(b.dataset.new === 'folder' ? { items: [] } : {}) }, true));
+  on(el, 'click', '[data-act]', (e, b) => {
+    const { n, list } = find(draft, b.closest('li').dataset.id), act = b.dataset.act, i = list.indexOf(n);
+    if (act === 'edit') return edit(n);
+    if (act === 'hide') { n.hidden = !n.hidden; draw(nameOf(n) + (n.hidden ? ' hidden' : ' shown')); } else {
+      const to = i + (act === 'up' ? -1 : 1);
+      list.splice(i, 1); list.splice(to, 0, n);
+      draw(`${nameOf(n)} moved to position ${to + 1} of ${list.length}`);
+    }
+    focusRow(n.id, act);
+  });
+  on(el, 'click', '[data-reset]', async () => {
+    if (!await confirmBox('Reset the menu to its default?', 'Names, order and hidden items go back to the default, and your own folders are removed. All links are kept in Project links. Nothing changes for others until you save.', 'Reset to default')) return;
+    const links = []; walk(draft, n => { if (n.type === 'link') links.push(n); });
+    draft = defaultTree(links);
+    draw('Menu reset to the default');
+  });
+  on(el, 'click', '[data-discard]', () => { draft = treeOf(saved); draw('Changes discarded'); });
+  on(el, 'click', '[data-save]', (e, b) => run(b, async () => {
+    saved = await send('saveSidebar', { items: flat(draft) });
+    app.setSidebar(saved); draft = treeOf(saved);
+    toast('Sidebar saved');
+    again();
+  }).then(() => { if (el.isConnected) draw(); }));
+
+  // Mouse: drag a row above or below another one, or onto the middle of a folder.
+  let held = null, drop = null;
+  const list = $('.menu-tree', el), clear = () => { $$('[data-put]', list).forEach(x => x.removeAttribute('data-put')); drop = null; };
+  on(list, 'dragstart', 'li', (e, li) => { held = find(draft, li.dataset.id).n; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', nameOf(held)); li.classList.add('held'); });
+  on(list, 'dragover', 'li', (e, li) => {
+    clear();
+    if (!held) return;
+    const to = find(draft, li.dataset.id), r = li.getBoundingClientRect(), y = (e.clientY - r.top) / r.height, ok = new Set(places(held).map(x => x[0]));
+    const where = to.n.items && y > .3 && y < .7 ? 'in' : y < .5 ? 'before' : 'after', parent = where === 'in' ? to.n.id : to.parent?.id || '';
+    let off = false; walk(draft, (x, p, d, o) => { if (x.id === parent) off = o; });
+    if (to.n === held || !ok.has(parent) || (off && holdsAdmin(held))) { e.dataTransfer.dropEffect = 'none'; return; }
+    e.preventDefault();
+    li.dataset.put = where;
+    drop = { parent, index: where === 'in' ? undefined : to.list.indexOf(to.n) + (where === 'after' ? 1 : 0) };
+  });
+  list.addEventListener('drop', e => { e.preventDefault(); if (!drop) return; const n = held; move(n, drop.parent, drop.index); draw(nameOf(n) + ' moved'); focusRow(n.id); });
+  list.addEventListener('dragend', () => { held = null; clear(); $$('.held', list).forEach(x => x.classList.remove('held')); });
   draw();
 });

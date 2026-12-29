@@ -5,6 +5,7 @@ import { multiSelect, forgetTables } from './table.js';
 import { timeline } from './timeline.js';
 import * as pages from './pages.js';
 import { settingsPage } from './settings.js';
+import { ITEMS, treeOf, menuList, label, shown } from './menu.js';
 
 const VERSION = 'V.1.0';
 const CONFIDENTIAL = 'CONFIDENTIAL — For authorized project personnel only. Do not distribute.';
@@ -12,28 +13,17 @@ const admin = name => async el => (await import('./admin.js'))[name](el);
 // three.js is large, so the 3D page loads only when it is opened.
 const building = async (el, p) => (await import('./building3d.js')).building3d(el, p);
 
-// key: [menu title, icon, page, needs published data]
+// key: [page, needs published data]. Names, icons and the order of the menu are in menu.js.
 const PAGES = {
-  summary: ['Summary', 'summary', pages.summary, 1],
-  'schedule/overview': ['Overview', 'overview', pages.overview, 1], 'schedule/timeline': ['Timeline', 'timeline', timeline, 1],
-  daily: ['Daily activity', 'daily', pages.daily, 1], overall: ['Overall status', 'status', pages.overall, 1], vendors: ['Vendor status', 'vendor', pages.vendors, 1],
-  scurve: ['S-curve', 'scurve', pages.scurve, 1], equipment: ['Equipment ID', 'equipment', pages.equipment, 1], issues: ['Issue log', 'issue', pages.issues, 0],
-  building: ['3D Building', 'building', building, 0],
-  settings: ['Settings', 'settings', settingsPage, 0],
-  'admin/data': ['Data', 'file', admin('dataPage'), 0], 'admin/users': ['Users', 'user', admin('usersPage'), 0], 'admin/log': ['Activity log', 'clock', admin('logPage'), 0], 'admin/system': ['System settings', 'settings', admin('systemPage'), 0]
+  summary: [pages.summary, 1], 'schedule/overview': [pages.overview, 1], 'schedule/timeline': [timeline, 1],
+  daily: [pages.daily, 1], overall: [pages.overall, 1], vendors: [pages.vendors, 1], scurve: [pages.scurve, 1], equipment: [pages.equipment, 1], issues: [pages.issues, 0],
+  building: [building, 0], settings: [settingsPage, 0],
+  'admin/data': [admin('dataPage'), 0], 'admin/users': [admin('usersPage'), 0], 'admin/log': [admin('logPage'), 0], 'admin/sidebar': [admin('sidebarPage'), 0], 'admin/system': [admin('systemPage'), 0]
 };
-const GROUPS = { schedule: ['Cx schedule', 'schedule'], admin: ['Admin', 'admin'] };
-// The commissioning reports sit together in one menu folder.
-const PROGRESS = ['summary', 'schedule/overview', 'schedule/timeline', 'daily', 'overall', 'vendors', 'scurve', 'equipment', 'issues'];
-// Equipment simulations are standalone pages in equipment-simulation/; they open in a new tab.
-const SIMULATIONS = [
-  ['mech', 'Mechanical', 'mech', [['Cooling Distribution Unit', 'equipment-simulation/mechanical/CDU-650kW-SoO.html'], ['Hybrid Cooling Tower', 'equipment-simulation/mechanical/HCT-HXV3-SoO.html'], ['Fan Wall Unit', 'equipment-simulation/mechanical/FWU-460kW-SoO.html']]],
-  ['elec', 'Electrical', 'elec', [['Generator', 'equipment-simulation/electrical/GENSET-3512B-SoO.html']]],
-  ['fire', 'Fire', 'fire', [['Pre Action System', 'equipment-simulation/fire/PreAction-SoO.html']]]
-];
+const TABBED = ['schedule', 'admin']; // folders whose pages share one title and tabs
 const allowed = key => Object.hasOwn(PAGES, key) && (!key.startsWith('admin/') || app.user.role === 'developer');
 const logos = () => html`<span class="logos"><img class="de" src="assets/logo-de.png" alt="Digital Edge"><img class="on-light" src="assets/logo-cta.png" alt="Commtech Asia"><img class="on-dark" src="assets/logo-cta-white.png" alt="Commtech Asia"></span>`;
-app.landingPages = () => Object.keys(PAGES).filter(k => !k.startsWith('admin/')).map(k => [k, (k.startsWith('schedule/') ? 'Cx schedule: ' : '') + PAGES[k][0]]);
+app.landingPages = () => Object.keys(PAGES).filter(k => !k.startsWith('admin/') && shown(k)).map(k => [k, (k.startsWith('schedule/') ? label('schedule') + ': ' : '') + label(k)]);
 
 /* ---------- Sign in ---------- */
 /** Text that appears letter by letter. */
@@ -108,6 +98,7 @@ app.changePassword = changePassword;
 async function start(r) {
   app.user = r.user; app.settings = r.settings;
   app.prefs = { ...DEFAULT_PREFS, ...r.preferences };
+  app.setSidebar(r.sidebar || { links: await api('getLinks').catch(() => []) }); // a server from before the sidebar settings sends no sidebar
   app.disc = new Set(app.prefs.discipline ? [app.prefs.discipline] : []);
   app.vendor = new Set(app.prefs.vendor ? [app.prefs.vendor] : []);
   if (app.user.mustChangePassword) { closeSplash(); if (!await changePassword(true)) return; }
@@ -123,7 +114,7 @@ async function start(r) {
 async function signOut(message = '', tell = true, idle = false) {
   clearInterval(idleTimer);
   if (tell && app.token) await api('logout', { idle }).catch(() => {});
-  app.user = null; app.token = ''; app.model = null; app.meta = null; app.kept = new Map();
+  app.user = null; app.token = ''; app.model = null; app.meta = null; app.menuDraft = null; app.kept = new Map();
   app.disc = new Set(); app.vendor = new Set();
   shownKey = '';
   clearLayers(); forgetTables();
@@ -162,32 +153,24 @@ async function load(id) {
 app.open = load;
 
 /* ---------- Page frame ---------- */
-function menu() {
-  const keys = Object.keys(PAGES).filter(allowed);
-  const link = k => html`<a href="#/${k}" data-page="${k}" data-tip="${PAGES[k][0]}">${icon(PAGES[k][1])}<span>${PAGES[k][0]}</span></a>`;
-  const group = (g, title, ic, items) => html`<div class="nav-group" data-group="${g}"><button aria-expanded="false" data-tip="${title}">${icon(ic)}<span>${title}</span>${icon('down', 'caret')}</button><div class="sub"><div>${items}</div></div></div>`;
-  const items = list => {
-    const done = new Set();
-    return list.map(k => {
-      const [g, sub] = k.split('/');
-      if (k === 'settings') return html`${group('links', 'Project links', 'links', '')}${link(k)}`;
-      if (!sub) return link(k);
-      if (done.has(g)) return '';
-      done.add(g);
-      return group(g, ...GROUPS[g], list.filter(x => x.startsWith(g + '/')).map(link));
-    });
-  };
-  const sim = (name, url) => html`<a href="${url}" target="_blank" rel="noopener" data-tip="${name}: open in a new tab"><span>${name}</span></a>`;
-  const sims = group('sim', 'Equipment Simulation', 'sim', SIMULATIONS.map(([g, title, ic, list]) => group('sim-' + g, title, ic,
-    list.length ? list.map(([n, u]) => sim(n, u)) : html`<a aria-disabled="true" data-tip="${title}: no simulation yet"><span>No simulation yet</span></a>`)));
-  return html`${group('progress', 'Cx Progress', 'progress', items(keys.filter(k => PROGRESS.includes(k))))}${sims}${items(keys.filter(k => !PROGRESS.includes(k)))}`;
-}
-
-/** Project links open directly from the menu, in a new tab. */
-app.drawLinks = async () => {
-  const list = await api('getLinks').catch(() => []), box = $('.nav-group[data-group=links] .sub > div');
-  if (box) box.innerHTML = html`${list.map(l => l.url ? html`<a href="${l.url}" target="_blank" rel="noopener noreferrer" data-tip="${l.name}: open in a new tab">${icon('links')}<span>${l.name}</span></a>` : html`<a aria-disabled="true" data-tip="${l.name}: link not added yet">${icon('links')}<span>${l.name}</span></a>`)}`;
+/** Draws the menu. draft: unsaved changes from Admin, Sidebar. Open folders stay open. */
+app.drawMenu = draft => {
+  const box = $('.menu-list'), open = new Set($$('.nav-group.open', box).map(g => g.dataset.group)), y = box.scrollTop;
+  box.innerHTML = html`${menuList(draft || app.sidebar, allowed)}`;
+  $$('.nav-group', box).forEach(g => { if (open.has(g.dataset.group)) openFolder(g); });
+  box.scrollTop = y;
+  const bottom = $('.bottom'), more = $('#more');
+  $$('a', bottom).forEach(a => a.remove());
+  more.insertAdjacentHTML('beforebegin', html`${['summary', 'schedule/overview', 'daily', 'equipment'].filter(shown).map(k => html`<a href="#/${k}" data-page="${k}">${icon(ITEMS[k][1])}<span>${QUICK[k] && label(k) === ITEMS[k][0] ? QUICK[k] : label(k)}</span></a>`)}`);
+  markPage();
 };
+const QUICK = { 'schedule/overview': 'Schedule', daily: 'Daily', equipment: 'Equipment' }; // shorter names for the bar on phones
+const openFolder = g => { g.classList.add('open'); $('button', g).setAttribute('aria-expanded', 'true'); };
+function markPage() {
+  const key = location.hash.slice(2).split('?')[0], group = key.split('/')[0];
+  $$('[data-page]').forEach(a => { if (a.dataset.page === key || (a.closest('.bottom') && a.dataset.page.split('/')[0] === group)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+}
+app.setSidebar = saved => { app.sidebar = treeOf(saved); };
 
 const brand = () => html`<div class="brand"><img class="app-logo" src="assets/icon.svg" alt=""><span class="app-text"><b>GAIA1 CGK2</b>Data Center Project</span>${logos()}</div>`;
 function shell() {
@@ -198,10 +181,10 @@ function shell() {
       <button class="btn icon" id="theme"></button><button class="btn icon" id="sound"></button>
       <button class="btn" id="profile" aria-expanded="false" data-tip="Your account">${icon('user')}<span></span></button>
       <button class="btn icon" id="signout" aria-label="Sign out" data-tip="Sign out">${icon('out')}</button></header>
-    <nav class="menu" aria-label="Main menu">${brand()}<div class="menu-list">${menu()}</div><p class="version">${VERSION}</p></nav>
+    <nav class="menu" aria-label="Main menu">${brand()}<div class="menu-list"></div><p class="version">${VERSION}</p></nav>
     <div class="body"><div class="context"></div><div class="banners"></div><main id="page" tabindex="-1"></main>
       <footer><p class="made"><span>Developed by</span><b>Dhiyaa Al Dien Faathira</b><span>Commtech Asia</span></p><span>${CONFIDENTIAL}</span></footer></div>
-    <nav class="bottom" aria-label="Quick menu">${[['summary', 'Summary'], ['schedule/overview', 'Schedule'], ['daily', 'Daily'], ['equipment', 'Equipment']].map(([k, t]) => html`<a href="#/${k}" data-page="${k}">${icon(PAGES[k][1])}<span>${t}</span></a>`)}<button id="more">${icon('menu')}<span>More</span></button></nav></div>`;
+    <nav class="bottom" aria-label="Quick menu"><button id="more">${icon('menu')}<span>More</span></button></nav></div>`;
   headerToggles();
   $('#skip').onclick = () => { $('#page').focus({ preventScroll: true }); scrollTo(0, 0); };
   $('#collapse').onclick = () => setPref('collapsed', !app.prefs.collapsed);
@@ -220,7 +203,7 @@ function shell() {
   });
   on($('.menu'), 'click', 'a', () => $('.shell').classList.remove('nav-open'));
   searchBox();
-  app.drawLinks();
+  app.drawMenu();
   tick();
 }
 function headerToggles() {
@@ -299,16 +282,17 @@ function render(keep) {
   if (!app.user || !$('#page')) return;
   const [key, url] = location.hash.slice(2).split('?');
   if (!allowed(key)) { history.replaceState(null, '', '#/summary'); return render(); }
-  const [title, , page, needsData] = PAGES[key], group = key.split('/')[0], p = { url, ...params };
+  const [page, needsData] = PAGES[key], group = key.split('/')[0], p = { url, ...params };
   params = null;
+  if (shownKey === 'admin/sidebar' && key !== shownKey && app.menuDraft) app.drawMenu(); // the draft shows only on its own page
   const draw = () => {
-    const main = $('#page'), el = document.createElement('div'), tabs = GROUPS[group];
+    const main = $('#page'), el = document.createElement('div'), tabs = TABBED.includes(group);
     el.className = 'page p-' + key.replace('/', '-');
-    main.innerHTML = html`<div class="page-head"><h1>${tabs ? tabs[0] : title}</h1>${tabs ? html`<div class="tabs">${Object.keys(PAGES).filter(k => k.startsWith(group + '/')).map(k => html`<a href="#/${k}" ${k === key ? html`aria-current="page"` : ''}>${PAGES[k][0]}</a>`)}</div>` : ''}</div>`;
+    main.innerHTML = html`<div class="page-head"><h1>${label(tabs ? group : key)}</h1>${tabs ? html`<div class="tabs">${Object.keys(PAGES).filter(k => k.startsWith(group + '/') && (k === key || shown(k))).map(k => html`<a href="#/${k}" ${k === key ? html`aria-current="page"` : ''}>${label(k)}</a>`)}</div>` : ''}</div>`;
     main.append(el);
-    $$('[data-page]').forEach(a => { if (a.dataset.page === key || (a.closest('.bottom') && a.dataset.page.split('/')[0] === group)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    markPage();
     // Open every folder that holds the current page.
-    for (let g = $(`.menu a[data-page="${key}"]`)?.closest('.nav-group'); g; g = g.parentElement.closest('.nav-group')) { g.classList.add('open'); $('button', g).setAttribute('aria-expanded', 'true'); }
+    for (let g = $(`.menu a[data-page="${key}"]`)?.closest('.nav-group'); g; g = g.parentElement.closest('.nav-group')) openFolder(g);
     if (needsData && !app.model) {
       const dev = app.user.role === 'developer';
       el.innerHTML = html`<section class="card">${emptyState('No data has been published yet', dev ? 'Upload the workbooks in Admin, Data. They are published at once.' : 'The dashboard fills in after the first data set is published.', dev ? html`<a class="btn primary" href="#/admin/data">Open Admin, Data</a>` : '')}</section>`;
@@ -346,10 +330,10 @@ function searchBox() {
     const has = s => s.toLowerCase().includes(q), first = (list, f, n) => { const out = []; for (const x of list) if (f(x) && out.push(x) === n) break; return out; };
     const eq = m ? first(m.eq, e => has(e.id + ' ' + e.alias + ' ' + e.desc), 7) : [], ven = m ? first(m.vendors, has, 4) : [];
     const acts = m ? first(m.nodes, n => n.depth > 1 && !n.eq && n.start <= m.date + 182 && n.finish >= m.date && has(n.name), 4) : [];
-    const menus = first(Object.keys(PAGES).filter(allowed), k => has(PAGES[k][0]), 3);
+    const menus = first(Object.keys(PAGES).filter(k => allowed(k) && shown(k)), k => has(label(k)), 3);
     const part = (title, list) => list.length ? html`<p>${title}</p>${list}` : '';
     box.innerHTML = html`${part('Equipment', eq.map(e => html`<button data-eq="${e.id}"><b>${e.id}</b><small>${e.desc}</small></button>`))}${part('Vendors', ven.map(v => html`<button data-v="${v}"><b>${v}</b></button>`))}
-      ${part('Activities', acts.map(n => html`<button data-a="${n.i}"><b>${n.name}</b><small>${day(n.start)} to ${day(n.finish)}</small></button>`))}${part('Menus', menus.map(k => html`<button data-m="${k}"><b>${PAGES[k][0]}</b></button>`))}
+      ${part('Activities', acts.map(n => html`<button data-a="${n.i}"><b>${n.name}</b><small>${day(n.start)} to ${day(n.finish)}</small></button>`))}${part('Menus', menus.map(k => html`<button data-m="${k}"><b>${label(k)}</b></button>`))}
       ${eq.length + ven.length + acts.length + menus.length ? '' : html`<p>No results for “${input.value}”</p>`}`;
     box.hidden = false;
   };
@@ -412,7 +396,7 @@ function protect() {
 const mayCopy = e => !app.settings.anti_copy || e.target.closest?.('input, textarea, select, .can-copy');
 // A file dropped outside the upload area would replace the page.
 ['dragover', 'drop'].forEach(t => document.addEventListener(t, e => { if (!e.target.closest?.('[data-drop]')) e.preventDefault(); }));
-['contextmenu', 'copy', 'cut', 'dragstart'].forEach(t => document.addEventListener(t, e => { if (!mayCopy(e)) e.preventDefault(); }));
+['contextmenu', 'copy', 'cut', 'dragstart'].forEach(t => document.addEventListener(t, e => { if (!mayCopy(e) && !(t === 'dragstart' && e.target.closest?.('.menu-tree'))) e.preventDefault(); })); // rows in Admin, Sidebar are moved by dragging
 document.addEventListener('keydown', e => {
   if (!(e.ctrlKey || e.metaKey)) return;
   const k = e.key.toLowerCase();
