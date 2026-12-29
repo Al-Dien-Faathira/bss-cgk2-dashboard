@@ -268,7 +268,7 @@ export const info = text => html`<button type="button" class="info" data-quiet="
 export function cardRows(root) {
   for (const t of $$('table:not(.data, .by-level)', root)) {
     const [top, sub] = t.tHead.rows, text = x => x.textContent.trim();
-    const names = sub ? [text(top.cells[0]), ...[...top.cells].slice(1).flatMap(g => Array(g.colSpan).fill(text(g))).map((g, i) => g + ' ' + text(sub.cells[i]).toLowerCase())] : [...top.cells].map(text);
+    const names = sub ? [text(top.cells[0]), ...[...top.cells].slice(1).flatMap(g => Array(g.colSpan).fill(text(g))).map((g, i) => g + ' ' + text(sub.cells[i]).replace(/^[A-Z][a-z]/, m => m.toLowerCase()))] : [...top.cells].map(text);
     for (const row of t.tBodies[0].rows) [...row.cells].forEach((x, i) => { x.dataset.label = names[i] || ''; });
     t.classList.add('flow');
   }

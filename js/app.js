@@ -181,7 +181,7 @@ const brand = () => html`<div class="brand"><img class="app-logo" src="assets/ic
 function shell() {
   $('#app').innerHTML = html`<div class="shell ${app.prefs.collapsed ? 'collapsed' : ''}"><button class="skip" id="skip">Skip to content</button>
     <header class="top"><button class="btn icon" id="collapse" aria-label="Collapse or expand the menu" data-tip="Collapse or expand the menu">${icon('menu')}</button>${brand()}
-      <div class="search"><label class="searchbox">${icon('search')}<input type="search" id="search" placeholder="Search equipment, vendor or activity" aria-label="Search the dashboard" autocomplete="off"><kbd>/</kbd></label><div class="results" hidden></div></div>
+      <div class="search"><label class="searchbox">${icon('search')}<input type="search" id="search" placeholder="Search equipment, rack, vendor or activity" aria-label="Search the dashboard" autocomplete="off"><kbd>/</kbd></label><div class="results" hidden></div></div>
       <div class="place"><span>${icon('pin')}${app.settings.location}</span><span id="clock"></span></div>
       <button class="btn icon" id="theme"></button><button class="btn icon" id="sound"></button>
       <button class="btn" id="profile" aria-expanded="false" data-tip="Your account">${icon('user')}<span></span></button>
@@ -272,7 +272,7 @@ function banners() {
   if (app.settings.announcement) out.push(['', app.settings.announcement]);
   if (m && !app.meta.live) out.push(['warn', `You are viewing data from ${day(m.date)}, not the latest data.`, 1]);
   else if (fresh) out.push(['', 'New data has been published', 1]);
-  else if (m) { const age = today() - m.date; if (age > 1) out.push([age > 3 ? 'bad' : 'warn', `This data is ${plural(age, 'day')} old`]); }
+  else if (m && !location.hash.startsWith('#/cgk')) { const age = today() - m.date; if (age > 1) out.push([age > 3 ? 'bad' : 'warn', `This data is ${plural(age, 'day')} old`]); }
   $('.banners').innerHTML = html`${out.map(([c, t, b]) => html`<p class="banner ${c}"><span>${t}</span>${b ? html`<button class="btn" data-latest>Show latest data</button>` : ''}</p>`)}`;
   $$('[data-latest]').forEach(b => { b.onclick = () => { fresh = false; load(); }; });
 }
@@ -295,7 +295,7 @@ function render(keep) {
     el.className = 'page p-' + key.replace('/', '-');
     main.innerHTML = html`<div class="page-head"><h1>${titleOf(key)}</h1>${tabs ? html`<div class="tabs">${Object.keys(PAGES).filter(k => k.startsWith(group + '/') && (k === key || shown(k))).map(k => html`<a href="#/${k}" ${k === key ? html`aria-current="page"` : ''}>${label(k)}</a>`)}</div>` : ''}</div>`;
     main.append(el);
-    markPage();
+    markPage(); banners(); // the age of the Cx data says nothing about the load bank plan
     // Open every folder that holds the current page.
     for (let g = $(`.menu a[data-page="${key}"]`)?.closest('.nav-group'); g; g = g.parentElement.closest('.nav-group')) openFolder(g);
     if (needsData && !app.model) {
@@ -337,10 +337,16 @@ function searchBox() {
     const acts = m ? first(m.nodes, n => n.depth > 1 && !n.eq && n.start <= m.date + 182 && n.finish >= m.date && has(n.name), 4) : [];
     const menus = first(Object.keys(PAGES).filter(k => allowed(k) && shown(k)), k => has(fullName(k)), 4);
     const part = (title, list) => list.length ? html`<p>${title}</p>${list}` : '';
-    box.innerHTML = html`${part('Equipment', eq.map(e => html`<button data-eq="${e.id}"><b>${e.id}</b><small>${e.desc}</small></button>`))}${part('Vendors', ven.map(v => html`<button data-v="${v}"><b>${v}</b></button>`))}
+    const show = racks => { box.innerHTML = html`${part('Racks', racks.map(r => html`<button data-rack-go="${r.page}|${r.id}"><b>${r.id}</b><small>${r.text}</small></button>`))}${part('Equipment', eq.map(e => html`<button data-eq="${e.id}"><b>${e.id}</b><small>${e.desc}</small></button>`))}${part('Vendors', ven.map(v => html`<button data-v="${v}"><b>${v}</b></button>`))}
       ${part('Activities', acts.map(n => html`<button data-a="${n.i}"><b>${n.name}</b><small>${day(n.start)} to ${day(n.finish)}</small></button>`))}${part('Menus', menus.map(k => html`<button data-m="${k}"><b>${fullName(k)}</b></button>`))}
-      ${eq.length + ven.length + acts.length + menus.length ? '' : html`<p>No results for “${input.value}”</p>`}`;
+      ${racks.length + eq.length + ven.length + acts.length + menus.length ? '' : html`<p>No results for “${input.value}”</p>`}`; };
+    show([]);
     box.hidden = false;
+    // The rack numbers come with the load bank plan, which is only read when the text looks like a rack: "C04", "rack c4".
+    if (/^(rack\s*)?[a-z]-?\d{1,2}$/.test(q)) import('./loadbank.js').then(x => x.findRacks(q)).then(list => {
+      const racks = list.filter(r => allowed(r.page) && shown(r.page));
+      if (racks.length && !box.hidden && input.value.trim().toLowerCase() === q && !box.contains(document.activeElement)) show(racks);
+    }).catch(() => {}); // the other results stay
   };
   input.addEventListener('input', debounce(find, 120));
   input.addEventListener('focus', find);
@@ -351,6 +357,7 @@ function searchBox() {
   on(box, 'click', 'button', (e, b) => {
     box.hidden = true;
     if (b.dataset.v) app.go('equipment', { filters: { vendor: [b.dataset.v] } });
+    else if (b.dataset.rackGo) { const [page, rack] = b.dataset.rackGo.split('|'); app.go(page, { rack }); }
     else if (b.dataset.m) app.go(b.dataset.m);
     else if (b.dataset.a) location.hash = '#/schedule/timeline?' + new URLSearchParams({ win: 6, by: 'name', q: app.model.nodes[b.dataset.a].name });
   });

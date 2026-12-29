@@ -1,6 +1,6 @@
 // Load Bank Plan: the racks of one data hall, drawn to scale from the rack layout drawing, with the
 // load banks of the arrangement workbook. Changes made here are a simulation: they stay in this tab only.
-import { app, api, ask, html, $, $$, on, icon, info, toast, dialog, confirmBox, emptyState, plural, stamp, calm, cardRows } from './core.js';
+import { app, api, ask, html, $, $$, on, icon, info, toast, dialog, confirmBox, emptyState, plural, stamp, calm } from './core.js';
 import { unpack } from './model.js';
 
 const U = 56; // drawing units per metre; at zoom 1 one unit is one pixel
@@ -13,7 +13,8 @@ const LIMIT = 1000; // kW per load bank
 
 let store = null; // { gz, layout, plans }
 const edits = new Map(); // 'DH1|100' -> Map(rack -> [id, lc, ac, lc, ac, blocks])
-const view = { tab: 'layout', load: 100, zoom: {}, rack: '', focus: '', kind: '', calc: '' };
+const view = { tab: 'layout', load: 100, zoom: {}, rack: '', focus: '', kind: '', calc: '', ...JSON.parse(sessionStorage.getItem('bss-lb') || '{}') };
+const remember = () => sessionStorage.setItem('bss-lb', JSON.stringify({ tab: view.tab, load: view.load })); // for when the page is loaded again
 
 const kw = n => (Math.round(n * 100) / 100).toLocaleString('en-US');
 const share = (a, b) => b ? (a / b * 100).toFixed(1) + '%' : '–';
@@ -64,6 +65,23 @@ function mismatches(hall) {
   return [...out];
 }
 
+const read = async d => { if (store?.gz !== d.gz) store = { gz: d.gz, ...await unpack(d.gz) }; };
+
+/** Racks for the search at the top: "c04", "c4" or "rack c04", in every data hall. */
+export async function findRacks(q) {
+  const [, row, n] = q.toUpperCase().match(/([A-Z])-?(\d{1,2})$/), d = await ask('getLoadBank');
+  if (d.empty) return [];
+  await read(d);
+  return Object.keys(store.plans).sort().flatMap(hall => {
+    const at = store.layout.halls[hall].rows.findIndex(r => r.row === row), racks = at < 0 ? [] : racksOf(hall, loadsOf(store.plans[hall])[0], true)[at].racks;
+    return racks.flatMap(([id], i) => {
+      if (id !== row + n.padStart(2, '0')) return [];
+      const [name, rated] = kindOf(store.layout.halls[hall].rows[at].racks[i][1]);
+      return { id, page: 'cgk1/' + hall.toLowerCase(), text: `CGK1 ${hallName(hall)}, ${name.toLowerCase()}${rated && ', ' + rated}` };
+    });
+  });
+}
+
 /* ---------- Page ---------- */
 export async function loadBankPage(el, p, hall) {
   el.innerHTML = html`<section class="card skeleton tall" role="status" aria-label="Loading the load bank plan"></section>`;
@@ -75,11 +93,12 @@ export async function loadBankPage(el, p, hall) {
     $('[data-again]', el).onclick = () => { app.kept.delete('getLoadBank{}'); app.go('cgk1/' + hall.toLowerCase()); };
     return;
   }
-  if (store?.gz !== d.gz) store = { gz: d.gz, ...await unpack(d.gz) };
+  await read(d);
   if (!el.isConnected) return;
   if (view.hall !== hall) { view.hall = hall; view.changes = false; view.rack = ''; view.focus = ''; view.calc = ''; }
   const plan = store.plans[hall], loads = plan ? loadsOf(plan) : [];
   if (plan && !loads.includes(view.load)) view.load = loads[0];
+  if (p?.rack) { view.rack = p.rack; view.jump = true; if (plan) view.tab = 'load'; } // from the search
 
   el.innerHTML = html`<div class="lb" style="${Object.entries(plan?.palette || {}).map(([b, c]) => `--${b}:${c.head};--${b}lc:${c.lc};--${b}ac:${c.ac};`).join('')}">
     <div class="lb-bar"><div class="seg" role="group" aria-label="View">${[['layout', 'Rack layout'], ['load', 'Load bank detail'], ['phase', 'Detail per phase']].map(([k, t]) => html`<button data-tab="${k}" aria-pressed="${view.tab === k}">${t}</button>`)}</div><span class="grow"></span>
@@ -96,7 +115,7 @@ export async function loadBankPage(el, p, hall) {
     else loadView(box, hall);
   };
   on(el, 'click', '[data-tab]', (e, b) => {
-    view.tab = b.dataset.tab;
+    view.tab = b.dataset.tab; remember();
     $$('[data-tab]', el).forEach(x => x.setAttribute('aria-pressed', x === b));
     draw();
   });
@@ -152,7 +171,7 @@ function drawing(hall, cells) {
 const viewer = (hall, cells, bar = '', over = '') => html`<div class="lb-frame"><div class="lb-scroll">${drawing(hall, cells)}</div><div class="lb-full-bar">${bar}</div>
   <div class="lb-tools" role="group" aria-label="View of the plan">${[['in', 'plus', 'Zoom in'], ['out', 'minus', 'Zoom out'], ['fit', 'scan', 'Show the whole hall'], ['full', 'fit', 'Full screen']].map(([k, i, t]) => html`<button class="btn icon" data-zoom="${k}" data-tip="${t}" aria-label="${t}">${icon(i)}</button>`)}</div>${over}</div>`;
 
-const EDGE = 40, HEAD = 52; // free space around the plan; HEAD keeps the first racks clear of the buttons
+const EDGE = 40; // free space beside the plan
 let leave = null; // ends the document listeners of the previous plan
 
 /**
@@ -166,14 +185,23 @@ function navigate(root, hall, pick, free) {
   leave?.abort();
   leave = new AbortController();
   const { signal } = leave, between = (lo, v, hi) => Math.max(lo, Math.min(hi, v));
-  let W = box.clientWidth, H = box.clientHeight, cur, to, raf = 0, last = 0;
+  let W, H, head, foot, cur, to, raf = 0, last = 0;
+  /** The size of the frame, and the space its buttons take at the top and the bottom, so that they never cover the first or last racks. */
+  const measure = () => {
+    W = box.clientWidth; H = box.clientHeight; head = foot = 12;
+    for (const e of [$('.lb-tools', frame), $('.lb-full-bar', frame)]) {
+      if (!e.offsetHeight) continue;
+      if (e.offsetTop < H / 2) head = Math.max(head, e.offsetTop + e.offsetHeight + 8); else foot = Math.max(foot, H - e.offsetTop + 8);
+    }
+  };
+  measure();
   const area = free || (() => ({ l: 0, t: 0, r: W, b: H }));
-  const fit = () => Math.min((W - 16) / w, (H - HEAD - 8) / h, 1.2);
+  const fit = () => Math.min((W - 16) / w, (H - head - foot) / h, 1.2);
   /** Keeps the plan in the frame, and in the middle where it is smaller than the frame. */
   const limit = ({ x, y, z }) => ({
     z,
     x: w * z <= W ? (W - w * z) / 2 : between(W - w * z - EDGE, x, EDGE),
-    y: h * z <= H - HEAD ? HEAD + (H - HEAD - h * z) / 2 : between(H - h * z - 12, y, HEAD)
+    y: h * z <= H - head - foot + .5 ? head + (H - head - foot - h * z) / 2 : between(H - h * z - foot, y, head)
   });
   const draw = () => {
     svg.style.transform = `translate(${cur.x}px, ${cur.y}px) scale(${cur.z})`;
@@ -205,20 +233,22 @@ function navigate(root, hall, pick, free) {
   /** Moves only as far as needed to show the element. */
   const reveal = el => {
     const r = rect(el), a = area(), move = (lo, hi, p, q) => p < lo ? lo - p : q > hi ? hi - q : 0;
-    const dx = move(a.l + 48, a.r - 48, r.l, r.r), dy = move(a.t + HEAD, a.b - 24, r.t, r.b);
+    const dx = move(a.l + 48, a.r - 48, r.l, r.r), dy = move(a.t + head, a.b - Math.max(24, foot), r.t, r.b);
     if (dx || dy) go({ z: to.z, x: to.x + dx, y: to.y + dy });
   };
 
   // Opens as large as needed to read the numbers, or where the user left this hall.
   cur = to = { x: 0, y: 0, z: 1 };
   const kept = view.zoom[hall];
-  go(kept ? { ...kept, z: Math.max(kept.z, fit()) } : { x: 0, y: HEAD, z: Math.max(fit(), .9) }, true);
-  new ResizeObserver(() => {
-    const whole = to.z <= Math.min((W - 16) / w, (H - HEAD - 8) / h, 1.2) + .001, dx = (box.clientWidth - W) / 2, dy = (box.clientHeight - H) / 2;
-    if (!box.clientWidth || (!dx && !dy)) return;
-    W = box.clientWidth; H = box.clientHeight;
+  go(kept ? { ...kept, z: Math.max(kept.z, fit()) } : { x: 0, y: head, z: Math.max(fit(), .9) }, true);
+  const sized = new ResizeObserver(() => {
+    const whole = to.z <= fit() + .001, dx = (box.clientWidth - W) / 2, dy = (box.clientHeight - H) / 2, was = head + foot;
+    if (!box.clientWidth) return;
+    measure();
+    if (!dx && !dy && head + foot === was) return;
     go({ x: to.x + dx, y: to.y + dy, z: whole ? fit() : Math.max(to.z, fit()) }, true);
-  }).observe(box);
+  });
+  sized.observe(box); sized.observe($('.lb-full-bar', frame)); // the bar grows with its numbers
 
   /* Full screen: the frame covers the page, and the page covers the screen. Tips and messages stay visible this way. */
   const full = on => {
@@ -316,9 +346,8 @@ function navigate(root, hall, pick, free) {
 function layoutView(box, hall) {
   const h = store.layout.halls[hall], colours = store.layout.colours, count = {};
   h.rows.forEach(r => r.racks.forEach(([, k]) => { count[k] = (count[k] || 0) + 1; }));
-  box.innerHTML = html`<section class="card"><div class="section-head"><h2>${hallName(hall)}</h2><span class="soft">${plural(h.rows.reduce((n, r) => n + r.racks.length, 0), 'rack')} in ${h.rows.length} rows, ${count.empty || 0} of them empty</span></div>
-    <div class="lb-kinds" role="group" aria-label="Rack types">${Object.keys(KINDS).filter(k => count[k]).map(k => html`<button class="btn" data-pick="${k}" aria-pressed="${view.kind === k}"><i class="sw" style="background:var(--k-${k});border-color:${colours[k]}"></i>${kindOf(k)[0]}${kindOf(k)[1] ? html` <span class="soft">${kindOf(k)[1]}</span>` : ''}<b>${count[k]}</b></button>`)}
-      <span class="lb-key"><i class="sw col"></i>Building column</span><span class="lb-key"><i class="sw hac"></i>Hot aisle containment</span></div>
+  box.innerHTML = html`<section class="card"><div class="section-head"><h2>${hallName(hall)}</h2><span class="soft">${plural(h.rows.reduce((n, r) => n + r.racks.length, 0), 'rack')} in ${h.rows.length} rows, ${count.empty || 0} of them empty</span><span class="grow"></span><span class="legend"><span><i class="sw col"></i>Building column</span><span><i class="sw hac"></i>Hot aisle containment</span></span></div>
+    <div class="lb-kinds" role="group" aria-label="Rack types">${Object.keys(KINDS).filter(k => count[k]).map(k => html`<button class="btn" data-pick="${k}" aria-pressed="${view.kind === k}"><i class="sw" style="background:var(--k-${k});border-color:${colours[k]}"></i>${kindOf(k)[0]}${kindOf(k)[1] ? html` <span class="soft">${kindOf(k)[1]}</span>` : ''}<b>${count[k]}</b></button>`)}</div>
     ${viewer(hall, false, html`<strong>${hallName(hall)}</strong><span class="lb-picked"></span>`)}<p class="lb-picked" role="status">Drag to move the plan, scroll to zoom. Select a rack to see its type and size.</p></section>`;
   const svg = $('.lb-plan', box), racks = new Map($$('.rack', svg).map(g => [g.dataset.rack, g]));
   const dim = () => racks.forEach(g => g.classList.toggle('off', !!view.kind && g.dataset.kind !== view.kind));
@@ -343,20 +372,20 @@ function layoutView(box, hall) {
 
 /* ---------- Load bank detail ---------- */
 function loadView(box, hall) {
-  const plan = store.plans[hall], loads = loadsOf(plan), wrong = mismatches(hall);
-  box.innerHTML = html`<div class="lb-loads"><div class="seg" role="group" aria-label="Load">${loads.map(l => html`<button data-load="${l}" aria-pressed="${l === view.load}">${l}% load</button>`)}</div>
-      <span class="lb-state" role="status"></span><button class="btn" data-changes aria-pressed="false">${icon('list')}<span>Changes</span></button><button class="btn" data-reset>${icon('refresh')}Reset to Default</button></div>
+  const plan = store.plans[hall], loads = loadsOf(plan), wrong = mismatches(hall), blocks = totals(racksOf(hall, loads[0], true)).blocks.map(b => b[0]);
+  box.innerHTML = html`<div class="lb-loads"><div class="seg" role="group" aria-label="Load">${loads.map(l => html`<button data-load="${l}" aria-pressed="${l === view.load}">${l}%<span class="word"> load</span></button>`)}</div>
+      <span class="lb-state" role="status"></span><button class="btn" data-changes aria-pressed="false">${icon('list')}<span></span></button><button class="btn" data-reset aria-label="Reset to Default">${icon('refresh')}<span class="word">Reset to Default</span></button></div>
     <section class="card lb-sum"></section>
     ${wrong.length ? html`<details class="card lb-note"><summary>${plural(wrong.length, 'rack')} in the workbook ${wrong.length === 1 ? 'does' : 'do'} not match the rack type on the drawing</summary><ul>${wrong.map(([id, t]) => html`<li><button class="btn link" data-go="${id}">${id}</button> ${t}</li>`)}</ul></details>` : ''}
     <div class="lb-moved"></div>
-    <section class="card"><div class="section-head"><h2>Load bank arrangement</h2>${info('Each rack has two LC and two AC load banks. The color is the BLOCK that feeds the load bank. Pale load banks have no load.')}<span class="grow"></span><span class="legend"><span><i class="sw pale"></i>No load</span><span><i class="sw edited"></i>Changed in this simulation</span></span></div>
+    <section class="card"><div class="section-head"><h2>Load bank arrangement</h2>${info('Each rack has two LC and two AC load banks. The color is the BLOCK that feeds the load bank. Pale load banks have no load.')}<span class="lb-focus" role="status"></span><span class="grow"></span><span class="legend"><span><i class="sw pale"></i>No load</span><span><i class="sw edited"></i>Changed in this simulation</span></span></div>
       ${viewer(hall, true,
-        html`<strong class="lb-now"></strong><div class="seg" role="group" aria-label="Load">${loads.map(l => html`<button data-load="${l}" aria-pressed="${l === view.load}">${l}%</button>`)}</div><button class="btn" data-changes aria-pressed="false">${icon('list')}<span>Changes</span></button>`,
+        html`<p class="lb-now"></p><div class="seg" role="group" aria-label="Load">${loads.map(l => html`<button data-load="${l}" aria-pressed="${l === view.load}">${l}%</button>`)}</div><div class="lb-only" role="group" aria-label="Load per BLOCK">${blocks.map(b => html`<button data-block="${b}" aria-pressed="false" data-tip="Show only BLOCK-${b}"><b><i class="sw" style="background:var(--${b[0]})"></i>${b}</b><strong></strong><small></small></button>`)}</div><button class="btn" data-changes aria-pressed="false">${icon('list')}<span></span></button>`,
         html`<aside class="lb-card lb-list" aria-label="Changes in this simulation" hidden></aside><aside class="lb-card lb-panel" aria-label="Selected rack" hidden></aside>`)}<p class="note">Drag to move the plan, scroll to zoom. Select a rack to see or change its load banks.</p></section>
-    <section class="card"><h2>Load per ROW</h2><div class="table-wrap" id="lb-rows"></div></section>
-    <section class="card"><h2>Load per ROW and BLOCK</h2><div class="table-wrap" id="lb-blocks"></div></section>
-    <section class="card"><div class="section-head"><h2>Calculation</h2>${info('kW of one load bank × number of load banks with that load = total kW.')}<span class="grow"></span><label class="field-inline">ROW<select id="lb-calc">${store.layout.halls[hall].rows.map(r => html`<option>${r.row}</option>`)}</select></label></div><div class="table-wrap" id="lb-values"></div></section>
-    <section class="card"><h2>All data halls</h2><div class="table-wrap" id="lb-halls"></div></section>`;
+    <section class="card"><h2>Load per ROW</h2><div class="table-wrap" id="lb-rows" tabindex="0" role="region" aria-label="Load per ROW"></div></section>
+    <section class="card"><h2>Load per ROW and BLOCK</h2><div class="table-wrap" id="lb-blocks" tabindex="0" role="region" aria-label="Load per ROW and BLOCK"></div></section>
+    <section class="card"><div class="section-head"><h2>Calculation</h2>${info('kW of one load bank × number of load banks with that load = total kW.')}<span class="grow"></span><label class="field-inline">ROW<select id="lb-calc">${store.layout.halls[hall].rows.map(r => html`<option>${r.row}</option>`)}</select></label></div><div class="table-wrap" id="lb-values" tabindex="0" role="region" aria-label="Calculation"></div></section>
+    <section class="card"><h2>All data halls</h2><div class="table-wrap" id="lb-halls" tabindex="0" role="region" aria-label="All data halls"></div></section>`;
   const svg = $('.lb-plan', box), panel = $('.lb-panel', box), list = $('.lb-list', box);
   const cells = new Map($$('.rack', svg).map(g => [g.dataset.rack, { g, c: $$('.c', g), v: $$('.v', g), total: $('.total', g) }]));
 
@@ -385,6 +414,12 @@ function loadView(box, hall) {
     });
   };
 
+  /** Says which BLOCK the plan is limited to, and offers the way back. */
+  const focused = () => {
+    $$('[data-block]', box).forEach(x => x.setAttribute('aria-pressed', x.dataset.block === view.focus));
+    $$('.lb-focus', box).forEach(x => { x.innerHTML = view.focus ? html`<button class="chip" data-block-all data-tip="Show every BLOCK">Showing BLOCK-${view.focus}${icon('close')}</button>` : ''; });
+  };
+
   const summary = () => {
     const t = totals(racksOf(hall, view.load)), d = totals(racksOf(hall, view.load, true)), total = t.ac + t.lc, n = mod(hall, view.load)?.size || 0;
     const diff = (a, b) => Math.abs(a - b) > .001 ? html` <small class="lb-diff">${a > b ? '+' : '−'}${kw(Math.abs(a - b))}</small>` : '';
@@ -395,9 +430,15 @@ function loadView(box, hall) {
         <div class="lb-share" aria-hidden="true"><i class="ac" style="flex-grow:${t.ac}"></i><i class="lc" style="flex-grow:${t.lc}"></i></div>
         <dl><div><dt><i class="sw ac"></i>AC load</dt><dd>${kw(t.ac)} kW${diff(t.ac, d.ac)}</dd><dd>${share(t.ac, total)}</dd></div><div><dt><i class="sw lc"></i>LC load</dt><dd>${kw(t.lc)} kW${diff(t.lc, d.lc)}</dd><dd>${share(t.lc, total)}</dd></div></dl>
         <p class="soft">${plural(t.racks, 'rack')} with load. ${t.nac} AC and ${t.nlc} LC load banks.</p></div>
-      <div class="lb-blocks" role="group" aria-label="Load per BLOCK">${t.blocks.map(([name, b]) => html`<button data-block="${name}" aria-pressed="${view.focus === name}" data-tip="Show only BLOCK-${name} on the plan" style="--h:var(--${name[0]});--b:var(--${name[0]}ac)"><b>BLOCK-${name}</b><strong>${kw(b.ac + b.lc)} <small>kW</small></strong><span class="ac-lc">${[['AC', b.ac], ['LC', b.lc]].map(([n, v]) => html`<span>${n}</span><span><b>${kw(v)}</b> kW</span>`)}</span></button>`)}</div>`;
-    $('.lb-now', box).textContent = `${hallName(hall)}: ${kw(total)} kW`;
-    changes();
+      <div class="lb-blocks" role="group" aria-label="Load per BLOCK">${t.blocks.map(([name, b]) => html`<button data-block="${name}" aria-pressed="${view.focus === name}" data-tip="Show only BLOCK-${name} on the plan" style="--h:var(--${name[0]});--b:var(--${name[0]}ac)"><b>BLOCK-${name}${icon('filter')}</b><strong>${kw(b.ac + b.lc)} <small>kW</small></strong><span class="ac-lc">${[['AC', b.ac], ['LC', b.lc]].map(([n, v]) => html`<span>${n}</span><span><b>${kw(v)}</b> kW</span>`)}</span></button>`)}</div>`;
+    // The bar of the full screen carries the same totals.
+    $('.lb-now', box).innerHTML = html`<strong>${hallName(hall)}: ${kw(total)} kW</strong><span>${[['ac', 'AC', t.ac], ['lc', 'LC', t.lc]].map(([k, n, v]) => html`<span><i class="sw ${k}"></i>${n} ${kw(v)} kW, ${share(v, total)}</span>`)}</span>`;
+    const per = new Map(t.blocks);
+    $$('.lb-only [data-block]', box).forEach(x => {
+      const b = per.get(x.dataset.block) || { ac: 0, lc: 0 };
+      $('strong', x).textContent = `${kw(b.ac + b.lc)} kW`; $('small', x).textContent = `AC ${kw(b.ac)}, LC ${kw(b.lc)}`;
+    });
+    changes(); focused();
     // Shown for the chosen load only: the workbook can be right at one step and not at another.
     const moved = plan.moved?.[view.load] || [], note = $('.lb-moved', box);
     note.hidden = !moved.length;
@@ -423,7 +464,6 @@ function loadView(box, hall) {
     })}</tr>`);
     $('#lb-halls', box).innerHTML = html`<table class="lb-by"><thead><tr><th rowspan="2">Data hall</th>${loads.map(l => html`<th class="n ${l === view.load ? 'now' : ''}" colspan="3">${l}% load</th>`)}</tr><tr>${loads.map(() => html`<th class="n">AC (kW)</th><th class="n">LC (kW)</th><th class="n">Total</th>`)}</tr></thead>
       <tbody>${body}<tr class="total"><th>Total</th>${loads.map(l => part(sum[l]))}</tr></tbody></table>`;
-    cardRows(box);
   };
 
   /** Load bank kW × number of load banks, per BLOCK, for one ROW. */
@@ -437,30 +477,36 @@ function loadView(box, hall) {
     };
     $('#lb-values', box).innerHTML = html`<table class="lb-by"><thead><tr><th rowspan="2">ROW ${r.row}</th>${BLOCKS.map(b => html`<th class="n" colspan="3" style="--h:var(--${b})">BLOCK-${b}${r.set}</th>`)}</tr><tr>${BLOCKS.map(() => html`<th class="n">kW each</th><th class="n">Load banks</th><th class="n">Total kW</th>`)}</tr></thead>
       <tbody>${lines('AC')}${lines('LC')}<tr class="total"><th>AC and LC</th>${BLOCKS.map(b => html`<td class="n"></td><td class="n">${(r.blocks[b]?.nac || 0) + (r.blocks[b]?.nlc || 0)}</td><td class="n"><b>${kw((r.blocks[b]?.ac || 0) + (r.blocks[b]?.lc || 0))}</b></td>`)}</tr></tbody></table>`;
-    cardRows($('#lb-values', box));
   };
   const recalc = () => calc(totals(racksOf(hall, view.load)));
 
   /* The selected rack: its four load banks, and its load at every step */
   const find = (id, load, original) => { for (const r of racksOf(hall, load, original)) { const x = r.racks.find(y => y[0] === id); if (x) return { x, set: r.set }; } };
+  /** The rating of the rack, if the simulation goes above it and above what the workbook plans. */
+  const over = (id, load) => {
+    const cap = store.layout.rated?.[cells.get(id).g.dataset.kind], sum = x => x[1] + x[2] + x[3] + x[4];
+    return cap && sum(find(id, load).x) > Math.max(cap, sum(find(id, load, true).x)) + .001 ? cap : 0;
+  };
   const sums = () => {
     const { x } = find(view.rack, view.load);
     $('.lb-rack-sum', panel).innerHTML = html`<div><dt>AC load</dt><dd>${kw(x[2] + x[4])} kW</dd></div><div><dt>LC load</dt><dd>${kw(x[1] + x[3])} kW</dd></div><div><dt>Total</dt><dd>${kw(x[1] + x[2] + x[3] + x[4])} kW</dd></div>`;
     $('.lb-steps', panel).innerHTML = html`<table><thead><tr><th>Load</th><th class="n">AC (kW)</th><th class="n">LC (kW)</th><th class="n">Total</th></tr></thead><tbody>${loads.map(l => { const { x: y } = find(view.rack, l); return html`<tr class="${l === view.load ? 'here' : ''}"><th>${l}%</th>${part({ ac: y[2] + y[4], lc: y[1] + y[3] })}</tr>`; })}</tbody></table>`;
     $('[data-undo]', panel).hidden = !mod(hall, view.load)?.has(view.rack);
+    const cap = over(view.rack, view.load);
+    $('.lb-over', panel).textContent = cap ? `Above the ${cap} kW rating of this rack` : '';
   };
   /** Lists every rack that was changed by hand in this hall, at every load, with the value before and after. */
   const changes = () => {
     const groups = loads.map(l => [l, [...(mod(hall, l) || [])].sort((a, b) => a[0].localeCompare(b[0]))]).filter(g => g[1].length), n = groups.reduce((t, g) => t + g[1].length, 0);
     if (!n) view.changes = false;
-    $$('[data-changes]', box).forEach(b => { b.disabled = !n; b.setAttribute('aria-pressed', !!view.changes); $('span', b).textContent = n ? `Changes (${n})` : 'Changes'; });
+    $$('[data-changes]', box).forEach(b => { b.disabled = !n; b.setAttribute('aria-pressed', !!view.changes); b.setAttribute('aria-label', n ? `Changes (${n})` : 'Changes'); $('span', b).innerHTML = html`<span class="word">Changes </span>${n ? `(${n})` : ''}`; });
     list.hidden = !view.changes;
     if (!view.changes) return;
     const top = list.scrollTop;
     list.innerHTML = html`<header><div><h3>Changes</h3><p class="soft">${plural(n, 'rack')} changed by hand</p></div><button class="btn icon" data-hide aria-label="Close" data-tip="Close">${icon('close')}</button></header>
       ${groups.map(([l, racks]) => html`<h4>${l}% load</h4><ul>${racks.map(([id, now]) => {
         const { x: was, set } = find(id, l, true);
-        return html`<li><button data-change="${l}|${id}" aria-current="${l === view.load && id === view.rack}"><b>${id}</b>${BANKS.map(([name], i) => html`${now[i + 1] !== was[i + 1] ? html`<span>${name}: ${kw(was[i + 1])} to <strong>${kw(now[i + 1])} kW</strong></span>` : ''}${now[5][i] !== was[5][i] ? html`<span>${name}: BLOCK-${was[5][i]}${set} to <strong>${now[5][i]}${set}</strong></span>` : ''}`)}</button></li>`;
+        return html`<li><button data-change="${l}|${id}" aria-current="${l === view.load && id === view.rack}"><b>${id}</b>${BANKS.map(([name], i) => html`${now[i + 1] !== was[i + 1] ? html`<span>${name}: ${kw(was[i + 1])} to <strong>${kw(now[i + 1])} kW</strong></span>` : ''}${now[5][i] !== was[5][i] ? html`<span>${name}: BLOCK-${was[5][i]}${set} to <strong>${now[5][i]}${set}</strong></span>` : ''}`)}${over(id, l) ? html`<span class="lb-over">Above the ${over(id, l)} kW rating</span>` : ''}</button></li>`;
       })}</ul>`)}`;
     list.scrollTop = top;
   };
@@ -491,7 +537,7 @@ function loadView(box, hall) {
       <dl class="lb-rack-sum"></dl>
       <div class="lb-banks">${BANKS.map(([name], i) => html`<fieldset data-bank="${i}"><legend>${name}</legend><label><input type="number" inputmode="decimal" min="0" max="${LIMIT}" step="any" value="${x[i + 1]}" aria-label="${name} load in kW"><span>kW</span></label>
         <div class="lb-pick" role="group" aria-label="BLOCK of ${name}">${BLOCKS.map(b => html`<button data-set="${b}" aria-pressed="${x[5][i] === b}" aria-label="BLOCK-${b}${set}" style="--h:var(--${b})">${b}${set}</button>`)}</div></fieldset>`)}</div>
-      <p class="form-error" role="alert"></p><button class="btn" data-undo hidden>${icon('refresh')}Reset this rack</button>
+      <p class="form-error" role="alert"></p><p class="lb-over" role="status"></p><button class="btn" data-undo hidden>${icon('refresh')}Reset this rack</button>
       <div class="lb-steps"></div>`;
     sums(); paint();
     if (!view.calc) recalc();
@@ -512,11 +558,11 @@ function loadView(box, hall) {
 
   // On a phone the keyboard would cover the panel, so the field is not focused there.
   const map = navigate(box, hall, id => { if (id) openRack(id, matchMedia('(pointer: fine)').matches); else if (!panel.hidden) closeRack(); }, free);
-  on(box, 'click', '[data-changes]', () => { view.changes = !view.changes; if (view.changes && small() && !panel.hidden) closeRack(); changes(); paint(); if (view.changes && !map.frame.classList.contains('full')) map.frame.scrollIntoView({ block: 'center', behavior: calm() ? 'auto' : 'smooth' }); });
+  on(box, 'click', '[data-changes]', () => { view.changes = !view.changes; if (view.changes && small() && !panel.hidden) closeRack(); changes(); paint(); if (view.changes && !map.frame.classList.contains('full')) map.frame.scrollIntoView({ block: 'start', behavior: calm() ? 'auto' : 'smooth' }); });
   on(list, 'click', '[data-hide]', () => { view.changes = false; changes(); paint(); });
   on(list, 'click', '[data-change]', (e, b) => {
     const [l, id] = b.dataset.change.split('|');
-    view.load = +l;
+    view.load = +l; remember();
     map.center(cells.get(id).g);
     openRack(id);
     summary();
@@ -530,18 +576,20 @@ function loadView(box, hall) {
     $('.form-error', panel).textContent = ok ? '' : `Enter a load from 0 to ${kw(LIMIT)} kW.`;
     if (ok) change(+input.closest('[data-bank]').dataset.bank, Math.round(v * 1000) / 1000);
   });
-  // An invalid number is not used, so the field returns to the value that counts.
+  // An invalid number is not used, so the field returns to the value that counts, and the card says why.
   on(panel, 'focusout', 'input', (e, input) => {
     if (input.getAttribute('aria-invalid') !== 'true') return;
+    const typed = input.value;
     input.value = find(view.rack, view.load).x[+input.closest('[data-bank]').dataset.bank + 1];
     input.setAttribute('aria-invalid', 'false');
-    $('.form-error', panel).textContent = '';
+    $('.form-error', panel).textContent = `${typed.trim() ? kw(+typed) + ' kW' : 'An empty field'} was not used. Enter a load from 0 to ${kw(LIMIT)} kW.`;
   });
   on(panel, 'click', '[data-set]', (e, b) => { const f = b.closest('[data-bank]'); $$('[data-set]', f).forEach(x => x.setAttribute('aria-pressed', x === b)); change(+f.dataset.bank, null, b.dataset.set); });
   on(panel, 'click', '[data-undo]', () => { mod(hall, view.load).delete(view.rack); summary(); openRack(view.rack, true); });
-  on(box, 'click', '[data-load]', (e, b) => { view.load = +b.dataset.load; summary(); view.rack ? openRack(view.rack) : paint(); });
-  on(box, 'click', '[data-block]', (e, b) => { view.focus = view.focus === b.dataset.block ? '' : b.dataset.block; $$('[data-block]', box).forEach(x => x.setAttribute('aria-pressed', x.dataset.block === view.focus)); paint(); });
-  const toPlan = target => { map.frame.scrollIntoView({ block: 'center' }); map.center(target); };
+  on(box, 'click', '[data-load]', (e, b) => { view.load = +b.dataset.load; remember(); summary(); view.rack ? openRack(view.rack) : paint(); });
+  on(box, 'click', '[data-block]', (e, b) => { view.focus = view.focus === b.dataset.block ? '' : b.dataset.block; focused(); paint(); });
+  on(box, 'click', '[data-block-all]', () => { const back = view.focus; view.focus = ''; focused(); paint(); $$('[data-block]', box).find(b => b.dataset.block === back && b.offsetParent)?.focus({ preventScroll: true }); });
+  const toPlan = target => { map.frame.scrollIntoView({ block: 'start' }); map.center(target); };
   on(box, 'click', '[data-row-go]', (e, b) => { view.calc = b.dataset.rowGo; recalc(); toPlan($(`.row[data-row="${view.calc}"]`, svg)); });
   on(box, 'click', '[data-go]', (e, b) => { toPlan(cells.get(b.dataset.go).g); openRack(b.dataset.go); });
   $('#lb-calc', box).onchange = e => { view.calc = e.target.value; recalc(); };
@@ -554,6 +602,8 @@ function loadView(box, hall) {
   };
   if (!cells.has(view.rack)) view.rack = '';
   summary();
+  if (view.jump && view.rack) toPlan(cells.get(view.rack).g);
+  view.jump = false;
   view.rack ? openRack(view.rack) : paint();
 }
 
